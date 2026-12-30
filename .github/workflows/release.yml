@@ -50,7 +50,7 @@ jobs:
             Get-FileHash -Algorithm SHA256 |
             ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } |
             Set-Content SHA256SUMS-windows.txt
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: |
             installer/Output/*.exe
@@ -91,7 +91,7 @@ jobs:
           mv "rustname-${ARCH}.AppImage" dist/
       - run: |
           sha256sum dist/* target/debian/*.deb target/release/rpmbuild/RPMS/*/*.rpm > SHA256SUMS-linux-${{ matrix.arch }}.txt 2>/dev/null || true
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/*
@@ -128,7 +128,7 @@ jobs:
           EOF
           hdiutil create -volname rustname -srcfolder rustname.app "rustname-${{ matrix.arch }}.dmg"
           shasum -a 256 "rustname-${{ matrix.arch }}.dmg" > "SHA256SUMS-macos-${{ matrix.arch }}.txt"
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: |
             rustname-${{ matrix.arch }}.dmg
