@@ -16,3 +16,7 @@ dirs = "5"
 
 [dev-dependencies]
 
+[features]
+default = []
+ai = []
+

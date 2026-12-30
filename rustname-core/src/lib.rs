@@ -238,6 +238,16 @@ pub enum NameKind {
     Other,
 }
 
+#[cfg(feature = "ai")]
+pub trait Suggester: Send + Sync {
+    fn suggest_name(&self, original_name: &str, hint: &str) -> Option<String>;
+}
+
+#[cfg(feature = "ai")]
+pub trait MetadataProvider: Send + Sync {
+    fn lookup_title(&self, title: &str, kind: NameKind) -> Option<String>;
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Engine {
     pub rules: Rules,
@@ -272,7 +282,7 @@ impl Engine {
 
         if let Some(found) = fansub(&name) {
             name = found;
-            let new_name = format_name(name.as_str(), extension.as_deref(), NameKind::Anime);
+            let new_name = format_name(name.as_str(), extension, NameKind::Anime);
             return Suggestion {
                 source: source.to_path_buf(),
                 suggested_name: new_name,
@@ -305,7 +315,7 @@ impl Engine {
                 .replace("{staffel}", &format!("{:02}", season))
                 .replace("{folge}", &format!("{:02}", episodes[0]))
                 .replace("{episode}", &episodes_text);
-            let suggested = format_name(&suggested, extension.as_deref(), NameKind::Series);
+            let suggested = format_name(&suggested, extension, NameKind::Series);
             return Suggestion {
                 source: source.to_path_buf(),
                 suggested_name: suggested,
@@ -328,14 +338,14 @@ impl Engine {
                 .replace("{jahr}", &year.to_string());
             Suggestion {
                 source: source.to_path_buf(),
-                suggested_name: format_name(&suggested, extension.as_deref(), NameKind::Movie),
+                suggested_name: format_name(&suggested, extension, NameKind::Movie),
                 selected: true,
                 kind: NameKind::Movie,
             }
         } else {
             Suggestion {
                 source: source.to_path_buf(),
-                suggested_name: format_name(&name, extension.as_deref(), NameKind::Other),
+                suggested_name: format_name(&name, extension, NameKind::Other),
                 selected: true,
                 kind: NameKind::Other,
             }
@@ -420,14 +430,7 @@ fn format_name(stem: &str, extension: Option<&str>, _kind: NameKind) -> String {
     match extension {
         Some(ext) => {
             let ext = ext.trim_start_matches('.');
-            if ext.eq_ignore_ascii_case("srt")
-                || ext.eq_ignore_ascii_case("ass")
-                || ext.eq_ignore_ascii_case("vtt")
-            {
-                format!("{stem}.{ext}")
-            } else {
-                format!("{stem}.{ext}")
-            }
+            format!("{stem}.{ext}")
         }
         None => stem,
     }

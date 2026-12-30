@@ -19,6 +19,26 @@ The engine also exposes local rules, learned aliases/trash tokens, configurable 
 
 The desktop app includes a rename preview, editable names, hint refresh, apply/undo actions, and a minimal tray-capable shell.
 
+## Configuration
+
+Copy `config/rules.toml` to `%APPDATA%\rustname\rules.toml` on Windows, `~/.config/rustname/rules.toml` on Linux, or the equivalent macOS application-support directory.
+
+Set `series_schema` and `movie_schema` to customize output. `learned.json` is stored automatically in the rustname config directory after GUI corrections.
+
+## Optional AI feature
+
+```powershell
+cargo build --workspace --features ai
+```
+
+The `Suggester` and `MetadataProvider` traits are available behind the `ai` feature flag. No provider is enabled by default.
+
+## Explorer and installer integration
+
+- Windows: run `scripts\install-windows.ps1 -EnableAutostart -EnableExplorer`
+- Linux: run `scripts/install-linux.sh --autostart`
+- macOS: place the app as `rustname.app` and run `scripts/install-macos.sh --autostart`
+
 ## Development
 
 ```powershell

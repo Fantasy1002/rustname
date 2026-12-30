@@ -1,0 +1,11 @@
+trash_tokens = [
+  "720p", "1080p", "2160p", "4k", "x264", "x265", "h264", "h265",
+  "hevc", "av1", "ac3", "dts", "aac", "atmos", "webhd", "web-dl",
+  "bluray", "blu-ray", "hdtv", "german", "dl", "multi", "remux"
+]
+
+series_schema = "{serie} {episode}"
+movie_schema = "{titel} ({jahr})"
+
+[aliases]
+"Gamme of Thrones" = "Game Of Thrones"

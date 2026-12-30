@@ -1,5 +1,5 @@
 use clap::Parser;
-use crossbeam_channel::{bounded, Receiver, Sender};
+use crossbeam_channel::{bounded, Receiver};
 use eframe::egui;
 use rustname_core::{apply_renames, CollisionPolicy, Engine, Suggestion, UndoJournal};
 use std::net::{TcpListener, TcpStream};
@@ -27,27 +27,6 @@ fn send_paths(paths: &[PathBuf]) -> std::io::Result<()> {
         writeln!(stream, "{}", path.to_string_lossy())?;
     }
     Ok(())
-}
-
-fn start_single_instance(server_tx: Sender<IpcMessage>) -> Option<TcpListener> {
-    match TcpListener::bind(("127.0.0.1", INSTANCE_PORT)) {
-        Ok(listener) => {
-            let server_tx_clone = server_tx;
-            std::thread::spawn(move || {
-                for stream in listener.incoming().flatten() {
-                    use std::io::{BufRead, BufReader};
-                    let paths = BufReader::new(stream)
-                        .lines()
-                        .map_while(Result::ok)
-                        .map(PathBuf::from)
-                        .collect();
-                    let _ = server_tx_clone.send(IpcMessage { paths });
-                }
-            });
-            None
-        }
-        Err(_) => None,
-    }
 }
 
 fn build_tray() -> Option<tray_icon::TrayIcon> {
