@@ -121,40 +121,57 @@ fn update_context_menu(enabled: bool) -> std::io::Result<()> {
     }
 }
 
+#[cfg(windows)]
+fn install_autostart() -> std::io::Result<()> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+    let exe = std::env::current_exe()?;
+    let exe = exe.to_str().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "executable path cannot be represented as Unicode",
+        )
+    })?;
+    let current_user = RegKey::predef(HKEY_CURRENT_USER);
+    let (run_key, _) =
+        current_user.create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")?;
+    run_key.set_value("rustname", &format!("\"{exe}\" --background"))
+}
+
+#[cfg(windows)]
+fn uninstall_autostart() -> std::io::Result<()> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+    let current_user = RegKey::predef(HKEY_CURRENT_USER);
+    let run_key = match current_user.open_subkey_with_flags(
+        r"Software\Microsoft\Windows\CurrentVersion\Run",
+        winreg::enums::KEY_SET_VALUE,
+    ) {
+        Ok(key) => key,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    match run_key.delete_value("rustname") {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(windows)]
+fn update_autostart(enabled: bool) -> std::io::Result<()> {
+    if enabled {
+        install_autostart()
+    } else {
+        uninstall_autostart()
+    }
+}
+
 fn apply_platform_settings(settings: &AppSettings) {
     #[cfg(target_os = "windows")]
     {
-        if let Ok(exe) = std::env::current_exe() {
-            let exe = exe.to_string_lossy();
-            if settings.autostart {
-                let run_value = format!("\"{exe}\" --background");
-                if let Err(error) = std::process::Command::new("reg")
-                    .args([
-                        "add",
-                        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                        "/v",
-                        "rustname",
-                        "/t",
-                        "REG_SZ",
-                        "/d",
-                        &run_value,
-                        "/f",
-                    ])
-                    .status()
-                {
-                    tracing::error!(%error, "failed to update Windows autostart");
-                }
-            } else {
-                let _ = std::process::Command::new("reg")
-                    .args([
-                        "delete",
-                        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                        "/v",
-                        "rustname",
-                        "/f",
-                    ])
-                    .status();
-            }
+        if let Err(error) = update_autostart(settings.autostart) {
+            tracing::error!(%error, "failed to update Windows autostart");
         }
         if let Err(error) = update_context_menu(settings.explorer_integration) {
             tracing::error!(%error, "failed to update Windows Explorer integration");
@@ -454,9 +471,15 @@ impl RustNameApp {
             self.status = format!("Einstellungen konnten nicht gespeichert werden: {error}");
         } else {
             #[cfg(windows)]
-            if let Err(error) = update_context_menu(self.settings.explorer_integration) {
-                self.status = format!("Explorer-Integration fehlgeschlagen: {error}");
-                return;
+            {
+                if let Err(error) = update_autostart(self.settings.autostart) {
+                    self.status = format!("Autostart-Änderung fehlgeschlagen: {error}");
+                    return;
+                }
+                if let Err(error) = update_context_menu(self.settings.explorer_integration) {
+                    self.status = format!("Explorer-Integration fehlgeschlagen: {error}");
+                    return;
+                }
             }
             self.engine.rules.series_schema = Some(self.settings.series_schema.clone());
             self.engine.rules.movie_schema = Some(self.settings.movie_schema.clone());
