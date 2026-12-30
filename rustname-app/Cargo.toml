@@ -20,3 +20,11 @@ crossbeam-channel = "0.5"
 directories = "5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[package.metadata.deb]
+maintainer = "rustname contributors"
+copyright = "2026, rustname contributors"
+license-file = ["../LICENSE-MIT", "3"]
+assets = [
+    ["target/release/rustname", "usr/bin/rustname", "755"],
+]

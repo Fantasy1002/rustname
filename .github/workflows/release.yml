@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p rustname-app
+      - run: |
+          choco install innosetup --no-progress
+          $Inno = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $Inno installers\windows\rustname.iss
+        shell: pwsh
+      - run: |
+          Get-ChildItem installers\windows\Output -Filter *.exe |
+            Get-FileHash -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } |
+            Set-Content SHA256SUMS-windows.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            installers/windows/Output/*.exe
+            SHA256SUMS-windows.txt
+
+  linux:
+    strategy:
+      matrix:
+        arch: [x86_64, aarch64]
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p rustname-app
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm file
+          cargo install cargo-deb
+          cargo deb -p rustname-app
+          cargo install cargo-rpm
+          cargo rpm build -p rustname-app
+          mkdir -p dist
+          cp target/release/rustname dist/rustname
+          mkdir -p AppDir/usr/bin AppDir/usr/share/applications
+          cp target/release/rustname AppDir/usr/bin/rustname
+          cat > AppDir/usr/share/applications/rustname.desktop <<'EOF'
+          [Desktop Entry]
+          Name=rustname
+          Exec=rustname
+          Type=Application
+          Categories=Utility;
+          EOF
+          ARCH=${{ matrix.arch == 'aarch64' && 'aarch64' || 'x86_64' }}
+          curl -L "https://github.com/AppImage/AppImageKit/releases/latest/download/appimagetool-$ARCH.AppImage" -o appimagetool
+          chmod +x appimagetool
+          ./appimagetool AppDir "rustname-${ARCH}.AppImage"
+          mv "rustname-${ARCH}.AppImage" dist/
+      - run: |
+          sha256sum dist/* target/debian/*.deb target/release/rpmbuild/RPMS/*/*.rpm > SHA256SUMS-linux-${{ matrix.arch }}.txt 2>/dev/null || true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*
+            target/debian/*.deb
+            target/release/rpmbuild/RPMS/*/*.rpm
+            SHA256SUMS-linux-${{ matrix.arch }}.txt
+
+  macos:
+    strategy:
+      matrix:
+        arch: [x86_64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'macos-14' || 'macos-13' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch == 'arm64' && 'aarch64-apple-darwin' || 'x86_64-apple-darwin' }}
+      - uses: Swatinem/rust-cache@v2
+      - run: |
+          target=${{ matrix.arch == 'arm64' && 'aarch64-apple-darwin' || 'x86_64-apple-darwin' }}
+          cargo build --release -p rustname-app --target "$target"
+          mkdir -p "rustname.app/Contents/MacOS"
+          cp "target/$target/release/rustname" rustname.app/Contents/MacOS/rustname
+          cat > rustname.app/Contents/Info.plist <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>rustname</string>
+            <key>CFBundleExecutable</key><string>rustname</string>
+            <key>CFBundleIdentifier</key><string>com.rustname.app</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>LSUIElement</key><true/>
+          </dict></plist>
+          EOF
+          hdiutil create -volname rustname -srcfolder rustname.app "rustname-${{ matrix.arch }}.dmg"
+          shasum -a 256 "rustname-${{ matrix.arch }}.dmg" > "SHA256SUMS-macos-${{ matrix.arch }}.txt"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            rustname-${{ matrix.arch }}.dmg
+            SHA256SUMS-macos-${{ matrix.arch }}.txt

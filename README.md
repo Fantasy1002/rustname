@@ -1,5 +1,11 @@
 # rustname
 
+## Deutsch
+
+rustname ist eine plattformübergreifende Desktop-Anwendung für Windows, Linux und macOS. Sie zeigt Datei-Umbenennungsvorschläge zur Prüfung an und führt erst nach Bestätigung sichere Umbenennungen aus.
+
+## English
+
 rustname is a cross-platform desktop application for previewing and applying intelligent file renames on Windows, Linux, and macOS.
 
 ## Current status
