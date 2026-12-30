@@ -70,6 +70,14 @@ removal. Unsigned builds may trigger a Windows SmartScreen warning; release
 signing can be enabled by adding a trusted certificate and signing step to
 GitHub Actions.
 
+#### Windows acceptance test
+
+1. Run `rustname-setup-<version>.exe` and leave both integration options checked.
+2. Select eight files in Explorer, then use **Show more options → Mit rustname umbenennen** (or Shift+right-click).
+3. Confirm one preview window contains eight rows; apply the rename and use **Rückgängig** from the tray or window.
+4. Reboot and confirm rustname starts in the tray without opening the preview.
+5. Uninstall rustname and confirm the Explorer verbs and Run-key value are gone. Choose whether to remove user data in the uninstall prompt.
+
 The optional direct Windows 11 menu integration is not yet implemented; its
 packaging and signing requirements are described in [docs/WIN11_MENU.md](docs/WIN11_MENU.md).
 

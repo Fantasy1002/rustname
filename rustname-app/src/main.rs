@@ -574,8 +574,10 @@ impl eframe::App for RustNameApp {
         }
         while let Ok(event) = self.menu_rx.try_recv() {
             if event.id == self.tray_select.id() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 self.pick_files();
             } else if event.id == self.tray_settings.id() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 self.settings_open = true;
             } else if event.id == self.tray_undo.id() {
                 self.undo();
@@ -819,5 +821,20 @@ mod tests {
                 PathBuf::from(r"C:\media\two.mkv")
             ]
         );
+    }
+
+    #[test]
+    fn parses_multi_path_and_background_arguments() {
+        let args = Args::try_parse_from([
+            "rustname",
+            "--rename",
+            r"C:\media\one.mkv",
+            r"C:\media\two.mkv",
+            "--background",
+        ])
+        .expect("valid command-line arguments");
+        assert_eq!(args.rename.len(), 2);
+        assert!(args.background);
+        assert!(!args.shutdown);
     }
 }

@@ -19,10 +19,32 @@ jobs:
       - run: |
           choco install innosetup --no-progress
           $Inno = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          $Version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $Version = $env:GITHUB_REF_NAME.Substring(1)
           & $Inno "/DMyAppVersion=$Version" installer\rustname.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         shell: pwsh
+      - name: Sign installer (optional)
+        env:
+          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_BASE64)) {
+            Write-Host "No signing certificate configured; installer remains unsigned."
+            exit 0
+          }
+          $certificatePath = Join-Path $env:RUNNER_TEMP "rustname-signing.pfx"
+          [IO.File]::WriteAllBytes(
+            $certificatePath,
+            [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64)
+          )
+          $signTool = Get-Command signtool.exe -ErrorAction Stop
+          Get-ChildItem installer\Output -Filter *.exe | ForEach-Object {
+            & $signTool.Source sign /f $certificatePath /p $env:WINDOWS_CERTIFICATE_PASSWORD `
+              /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Remove-Item $certificatePath -Force
       - run: |
           Get-ChildItem installer\Output -Filter *.exe |
             Get-FileHash -Algorithm SHA256 |

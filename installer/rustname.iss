@@ -93,6 +93,12 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   UserDataDir: String;
 begin
+  if CurUninstallStep = usUninstall then
+  begin
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'rustname');
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\*\shell\rustname');
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\Directory\shell\rustname');
+  end;
   if (CurUninstallStep = usPostUninstall) and RemoveUserData then
   begin
     UserDataDir := ExpandConstant('{userappdata}\rustname');
