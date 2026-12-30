@@ -2,3 +2,4 @@
 **/*.rs.bk
 *.pdb
 installers/windows/Output/
+/dist/
