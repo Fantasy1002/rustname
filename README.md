@@ -46,6 +46,10 @@ The `Suggester` and `MetadataProvider` traits are available behind the `ai` feat
 - Linux: run `scripts/install-linux.sh --autostart`
 - macOS: place the app as `rustname.app` and run `scripts/install-macos.sh --autostart`
 
+### Windows context-menu testing
+
+The Windows entry runs `rustname.exe --rename "<path>"`. When Explorer starts a process per selected file, rustname collects requests for 400 ms and opens a single preview containing the combined selection. A direct `--rename "<path1>" "<path2>" ...` invocation opens the preview when no instance is running, or forwards the paths to the running instance.
+
 ## Deinstallation
 
 - Windows: `scripts\uninstall-windows.ps1`

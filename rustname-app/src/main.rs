@@ -6,6 +6,7 @@ use rustname_core::{
 };
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem},
     TrayIconBuilder,
@@ -27,20 +28,45 @@ type TraySetup = (
 struct Args {
     #[arg(long = "rename", num_args = 1..)]
     rename: Vec<PathBuf>,
+    #[arg(long)]
+    background: bool,
+    #[arg(long)]
+    shutdown: bool,
 }
 
 #[derive(Clone)]
 struct IpcMessage {
     paths: Vec<PathBuf>,
+    shutdown: bool,
 }
 
 fn send_paths(paths: &[PathBuf]) -> std::io::Result<()> {
     use std::io::Write;
     let mut stream = TcpStream::connect(("127.0.0.1", INSTANCE_PORT))?;
     for path in paths {
-        writeln!(stream, "{}", path.to_string_lossy())?;
+        let path = path.to_str().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "path cannot be represented as UTF-8 for IPC",
+            )
+        })?;
+        writeln!(stream, "{path}")?;
     }
     Ok(())
+}
+
+fn send_shutdown() -> std::io::Result<()> {
+    use std::io::Write;
+    let mut stream = TcpStream::connect(("127.0.0.1", INSTANCE_PORT))?;
+    writeln!(stream, "__RUSTNAME_SHUTDOWN__")
+}
+
+fn merge_paths(target: &mut Vec<PathBuf>, incoming: impl IntoIterator<Item = PathBuf>) {
+    for path in incoming {
+        if !target.contains(&path) {
+            target.push(path);
+        }
+    }
 }
 
 fn apply_platform_settings(settings: &AppSettings) {
@@ -320,6 +346,8 @@ struct RustNameApp {
     tray_quit: MenuItem,
     settings: AppSettings,
     settings_open: bool,
+    pending_paths: Vec<PathBuf>,
+    pending_deadline: Option<Instant>,
 }
 
 impl RustNameApp {
@@ -335,6 +363,8 @@ impl RustNameApp {
         engine.rules.movie_schema = Some(loaded_settings.movie_schema.clone());
         engine.hint.clear();
         let suggestions = engine.suggest_all(&paths);
+        let pending_deadline =
+            (!paths.is_empty()).then(|| Instant::now() + Duration::from_millis(400));
         let tray = build_tray();
         apply_platform_settings(&loaded_settings);
         let (tray_icon, menu_rx, tray_select, tray_settings, tray_undo, tray_quit) = tray
@@ -371,6 +401,8 @@ impl RustNameApp {
             tray_quit,
             settings: loaded_settings,
             settings_open: false,
+            pending_paths: paths,
+            pending_deadline,
         }
     }
 
@@ -439,9 +471,25 @@ impl RustNameApp {
 impl eframe::App for RustNameApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         while let Ok(message) = self.ipc_rx.try_recv() {
-            self.suggestions = self.engine.suggest_all(&message.paths);
-            self.status = format!("{} Datei(en) zur Pruefung.", message.paths.len());
+            if message.shutdown {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                continue;
+            }
+            merge_paths(&mut self.pending_paths, message.paths);
+            self.pending_deadline = Some(Instant::now() + Duration::from_millis(400));
             ctx.request_repaint();
+        }
+        if self
+            .pending_deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            let paths = std::mem::take(&mut self.pending_paths);
+            self.suggestions = self.engine.suggest_all(&paths);
+            self.status = format!("{} Datei(en) zur Pruefung.", paths.len());
+            self.pending_deadline = None;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        } else if let Some(deadline) = self.pending_deadline {
+            ctx.request_repaint_after(deadline.saturating_duration_since(Instant::now()));
         }
         while let Ok(event) = self.menu_rx.try_recv() {
             if event.id == self.tray_select.id() {
@@ -616,6 +664,10 @@ fn main() -> eframe::Result {
         )
         .try_init();
     let args = Args::parse();
+    if args.shutdown {
+        let _ = send_shutdown();
+        return Ok(());
+    }
     let (ipc_tx, ipc_rx) = bounded(64);
 
     match TcpListener::bind(("127.0.0.1", INSTANCE_PORT)) {
@@ -624,27 +676,62 @@ fn main() -> eframe::Result {
             std::thread::spawn(move || {
                 use std::io::{BufRead, BufReader};
                 for stream in listener.incoming().flatten() {
-                    let paths = BufReader::new(stream)
+                    let lines: Vec<String> = BufReader::new(stream)
                         .lines()
                         .map_while(Result::ok)
+                        .collect();
+                    let shutdown = lines.iter().any(|line| line == "__RUSTNAME_SHUTDOWN__");
+                    let paths = lines
+                        .into_iter()
+                        .filter(|line| line != "__RUSTNAME_SHUTDOWN__")
                         .map(PathBuf::from)
                         .collect();
-                    let _ = ipc_tx_clone.send(IpcMessage { paths });
+                    let _ = ipc_tx_clone.send(IpcMessage { paths, shutdown });
                 }
             });
         }
         Err(_) => {
             if !args.rename.is_empty() {
-                let _ = send_paths(&args.rename);
+                if let Err(error) = send_paths(&args.rename) {
+                    tracing::error!(%error, "failed to forward rename request to running instance");
+                }
             }
             return Ok(());
         }
     }
 
-    let native_options = eframe::NativeOptions::default();
+    let native_options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_visible(!args.background || !args.rename.is_empty()),
+        ..Default::default()
+    };
     eframe::run_native(
         "rustname",
         native_options,
         Box::new(|cc| Ok(Box::new(RustNameApp::new(cc, ipc_rx, args.rename)))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batches_paths_without_duplicate_entries() {
+        let mut paths = vec![PathBuf::from(r"C:\media\one.mkv")];
+        merge_paths(
+            &mut paths,
+            [
+                PathBuf::from(r"C:\media\two.mkv"),
+                PathBuf::from(r"C:\media\one.mkv"),
+            ],
+        );
+        assert_eq!(
+            paths,
+            [
+                PathBuf::from(r"C:\media\one.mkv"),
+                PathBuf::from(r"C:\media\two.mkv")
+            ]
+        );
+    }
 }
