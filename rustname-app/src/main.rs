@@ -69,26 +69,82 @@ fn merge_paths(target: &mut Vec<PathBuf>, incoming: impl IntoIterator<Item = Pat
     }
 }
 
+#[cfg(windows)]
+fn install_context_menu() -> std::io::Result<()> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+    let exe = std::env::current_exe()?;
+    let exe = exe.to_str().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "executable path cannot be represented as Unicode",
+        )
+    })?;
+    let current_user = RegKey::predef(HKEY_CURRENT_USER);
+    for base in [
+        r"Software\Classes\*\shell\rustname",
+        r"Software\Classes\Directory\shell\rustname",
+    ] {
+        let (verb, _) = current_user.create_subkey(base)?;
+        verb.set_value("MUIVerb", &"Mit rustname umbenennen")?;
+        verb.set_value("Icon", &exe)?;
+        let (command, _) = verb.create_subkey("command")?;
+        command.set_value("", &format!("\"{exe}\" --rename \"%1\""))?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn uninstall_context_menu() -> std::io::Result<()> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+    let current_user = RegKey::predef(HKEY_CURRENT_USER);
+    for base in [
+        r"Software\Classes\*\shell\rustname",
+        r"Software\Classes\Directory\shell\rustname",
+    ] {
+        match current_user.delete_subkey_all(base) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn update_context_menu(enabled: bool) -> std::io::Result<()> {
+    if enabled {
+        install_context_menu()
+    } else {
+        uninstall_context_menu()
+    }
+}
+
 fn apply_platform_settings(settings: &AppSettings) {
     #[cfg(target_os = "windows")]
     {
         if let Ok(exe) = std::env::current_exe() {
             let exe = exe.to_string_lossy();
-            let run_value = format!("\"{exe}\"");
-            let run = std::process::Command::new("reg")
-                .args([
-                    "add",
-                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                    "/v",
-                    "rustname",
-                    "/t",
-                    "REG_SZ",
-                    "/d",
-                    &run_value,
-                    "/f",
-                ])
-                .spawn();
-            if !settings.autostart {
+            if settings.autostart {
+                let run_value = format!("\"{exe}\" --background");
+                if let Err(error) = std::process::Command::new("reg")
+                    .args([
+                        "add",
+                        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                        "/v",
+                        "rustname",
+                        "/t",
+                        "REG_SZ",
+                        "/d",
+                        &run_value,
+                        "/f",
+                    ])
+                    .status()
+                {
+                    tracing::error!(%error, "failed to update Windows autostart");
+                }
+            } else {
                 let _ = std::process::Command::new("reg")
                     .args([
                         "delete",
@@ -98,36 +154,10 @@ fn apply_platform_settings(settings: &AppSettings) {
                         "/f",
                     ])
                     .status();
-            } else {
-                let _ = run;
             }
-            if settings.explorer_integration {
-                let command = format!("\"{exe}\" --rename \"%1\"");
-                let _ = std::process::Command::new("reg")
-                    .args([
-                        "add",
-                        r"HKCU\Software\Classes\*\shell\rustname",
-                        "/ve",
-                        "/d",
-                        "Mit rustname umbenennen",
-                        "/f",
-                    ])
-                    .status();
-                let _ = std::process::Command::new("reg")
-                    .args([
-                        "add",
-                        r"HKCU\Software\Classes\*\shell\rustname\command",
-                        "/ve",
-                        "/d",
-                        &command,
-                        "/f",
-                    ])
-                    .status();
-            } else {
-                let _ = std::process::Command::new("reg")
-                    .args(["delete", r"HKCU\Software\Classes\*\shell\rustname", "/f"])
-                    .status();
-            }
+        }
+        if let Err(error) = update_context_menu(settings.explorer_integration) {
+            tracing::error!(%error, "failed to update Windows Explorer integration");
         }
     }
 
@@ -423,6 +453,11 @@ impl RustNameApp {
         if let Err(error) = self.settings.save() {
             self.status = format!("Einstellungen konnten nicht gespeichert werden: {error}");
         } else {
+            #[cfg(windows)]
+            if let Err(error) = update_context_menu(self.settings.explorer_integration) {
+                self.status = format!("Explorer-Integration fehlgeschlagen: {error}");
+                return;
+            }
             self.engine.rules.series_schema = Some(self.settings.series_schema.clone());
             self.engine.rules.movie_schema = Some(self.settings.movie_schema.clone());
             apply_platform_settings(&self.settings);

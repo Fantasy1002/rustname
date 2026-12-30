@@ -50,6 +50,8 @@ The `Suggester` and `MetadataProvider` traits are available behind the `ai` feat
 
 The Windows entry runs `rustname.exe --rename "<path>"`. When Explorer starts a process per selected file, rustname collects requests for 400 ms and opens a single preview containing the combined selection. A direct `--rename "<path1>" "<path2>" ...` invocation opens the preview when no instance is running, or forwards the paths to the running instance.
 
+The per-user registry integration adds file and folder verbs under `HKCU\Software\Classes` and can be toggled in Settings without administrator rights. On Windows 11 the classic registry verb may appear under **Show more options** (or with Shift+right-click).
+
 ## Deinstallation
 
 - Windows: `scripts\uninstall-windows.ps1`
