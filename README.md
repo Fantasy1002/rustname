@@ -54,6 +54,22 @@ The per-user registry integration adds file and folder verbs under `HKCU\Softwar
 Windows autostart uses the current user's `Run` key and starts rustname with
 `--background`, which creates the tray process without showing the main window.
 
+Build the Windows installer with Inno Setup 6 after building the release binary:
+
+```powershell
+cargo build --release -p rustname-app
+iscc /DMyAppVersion=0.1.0 installer\rustname.iss
+```
+
+The installer targets `%LOCALAPPDATA%\Programs\rustname`, needs no elevation,
+checks both Explorer integration and autostart by default, creates a Start Menu
+shortcut, and offers an optional launch checkbox. It asks whether to remove
+user settings, learned aliases, and undo data during uninstall. The installer
+requests a graceful shutdown of a running rustname instance before update or
+removal. Unsigned builds may trigger a Windows SmartScreen warning; release
+signing can be enabled by adding a trusted certificate and signing step to
+GitHub Actions.
+
 The optional direct Windows 11 menu integration is not yet implemented; its
 packaging and signing requirements are described in [docs/WIN11_MENU.md](docs/WIN11_MENU.md).
 

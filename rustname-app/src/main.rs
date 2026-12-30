@@ -32,6 +32,12 @@ struct Args {
     background: bool,
     #[arg(long)]
     shutdown: bool,
+    #[arg(long)]
+    configure_install: bool,
+    #[arg(long, action = clap::ArgAction::Set)]
+    autostart: Option<bool>,
+    #[arg(long, action = clap::ArgAction::Set)]
+    explorer_integration: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -165,6 +171,23 @@ fn update_autostart(enabled: bool) -> std::io::Result<()> {
     } else {
         uninstall_autostart()
     }
+}
+
+fn configure_install(args: &Args) -> std::io::Result<()> {
+    let mut settings = AppSettings::load();
+    if let Some(enabled) = args.autostart {
+        settings.autostart = enabled;
+    }
+    if let Some(enabled) = args.explorer_integration {
+        settings.explorer_integration = enabled;
+    }
+    settings.save()?;
+    #[cfg(windows)]
+    {
+        update_autostart(settings.autostart)?;
+        update_context_menu(settings.explorer_integration)?;
+    }
+    Ok(())
 }
 
 fn apply_platform_settings(settings: &AppSettings) {
@@ -714,7 +737,7 @@ impl eframe::App for RustNameApp {
     }
 }
 
-fn main() -> eframe::Result {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -722,6 +745,10 @@ fn main() -> eframe::Result {
         )
         .try_init();
     let args = Args::parse();
+    if args.configure_install {
+        configure_install(&args)?;
+        return Ok(());
+    }
     if args.shutdown {
         let _ = send_shutdown();
         return Ok(());
@@ -767,7 +794,8 @@ fn main() -> eframe::Result {
         "rustname",
         native_options,
         Box::new(|cc| Ok(Box::new(RustNameApp::new(cc, ipc_rx, args.rename)))),
-    )
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -19,17 +19,19 @@ jobs:
       - run: |
           choco install innosetup --no-progress
           $Inno = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          & $Inno installers\windows\rustname.iss
+          $Version = $env:GITHUB_REF_NAME.TrimStart('v')
+          & $Inno "/DMyAppVersion=$Version" installer\rustname.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         shell: pwsh
       - run: |
-          Get-ChildItem installers\windows\Output -Filter *.exe |
+          Get-ChildItem installer\Output -Filter *.exe |
             Get-FileHash -Algorithm SHA256 |
             ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } |
             Set-Content SHA256SUMS-windows.txt
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            installers/windows/Output/*.exe
+            installer/Output/*.exe
             SHA256SUMS-windows.txt
 
   linux:
