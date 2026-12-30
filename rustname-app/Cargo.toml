@@ -1,6 +1,6 @@
 [package]
 name = "rustname-app"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -20,6 +20,9 @@ crossbeam-channel = "0.5"
 directories = "5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
 
 [package.metadata.deb]
 maintainer = "rustname contributors"

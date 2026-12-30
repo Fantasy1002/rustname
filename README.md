@@ -46,6 +46,41 @@ The `Suggester` and `MetadataProvider` traits are available behind the `ai` feat
 - Linux: run `scripts/install-linux.sh --autostart`
 - macOS: place the app as `rustname.app` and run `scripts/install-macos.sh --autostart`
 
+### Windows context-menu testing
+
+The Windows entry runs `rustname.exe --rename "<path>"`. When Explorer starts a process per selected file, rustname collects requests for 400 ms and opens a single preview containing the combined selection. A direct `--rename "<path1>" "<path2>" ...` invocation opens the preview when no instance is running, or forwards the paths to the running instance.
+
+The per-user registry integration adds file and folder verbs under `HKCU\Software\Classes` and can be toggled in Settings without administrator rights. On Windows 11 the classic registry verb may appear under **Show more options** (or with Shift+right-click).
+Windows autostart uses the current user's `Run` key and starts rustname with
+`--background`, which creates the tray process without showing the main window.
+
+Build the Windows installer with Inno Setup 6 after building the release binary:
+
+```powershell
+cargo build --release -p rustname-app
+iscc /DMyAppVersion=0.1.0 installer\rustname.iss
+```
+
+The installer targets `%LOCALAPPDATA%\Programs\rustname`, needs no elevation,
+checks both Explorer integration and autostart by default, creates a Start Menu
+shortcut, and offers an optional launch checkbox. It asks whether to remove
+user settings, learned aliases, and undo data during uninstall. The installer
+requests a graceful shutdown of a running rustname instance before update or
+removal. Unsigned builds may trigger a Windows SmartScreen warning; release
+signing can be enabled by adding a trusted certificate and signing step to
+GitHub Actions.
+
+#### Windows acceptance test
+
+1. Run `rustname-setup-<version>.exe` and leave both integration options checked.
+2. Select eight files in Explorer, then use **Show more options → Mit rustname umbenennen** (or Shift+right-click).
+3. Confirm one preview window contains eight rows; apply the rename and use **Rückgängig** from the tray or window.
+4. Reboot and confirm rustname starts in the tray without opening the preview.
+5. Uninstall rustname and confirm the Explorer verbs and Run-key value are gone. Choose whether to remove user data in the uninstall prompt.
+
+The optional direct Windows 11 menu integration is not yet implemented; its
+packaging and signing requirements are described in [docs/WIN11_MENU.md](docs/WIN11_MENU.md).
+
 ## Deinstallation
 
 - Windows: `scripts\uninstall-windows.ps1`

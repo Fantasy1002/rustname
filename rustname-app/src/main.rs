@@ -6,6 +6,7 @@ use rustname_core::{
 };
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use tray_icon::{
     menu::{Menu, MenuEvent, MenuItem},
     TrayIconBuilder,
@@ -27,18 +28,164 @@ type TraySetup = (
 struct Args {
     #[arg(long = "rename", num_args = 1..)]
     rename: Vec<PathBuf>,
+    #[arg(long)]
+    background: bool,
+    #[arg(long)]
+    shutdown: bool,
+    #[arg(long)]
+    configure_install: bool,
+    #[arg(long, action = clap::ArgAction::Set)]
+    autostart: Option<bool>,
+    #[arg(long, action = clap::ArgAction::Set)]
+    explorer_integration: Option<bool>,
 }
 
 #[derive(Clone)]
 struct IpcMessage {
     paths: Vec<PathBuf>,
+    shutdown: bool,
 }
 
 fn send_paths(paths: &[PathBuf]) -> std::io::Result<()> {
     use std::io::Write;
     let mut stream = TcpStream::connect(("127.0.0.1", INSTANCE_PORT))?;
     for path in paths {
-        writeln!(stream, "{}", path.to_string_lossy())?;
+        let path = path.to_str().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "path cannot be represented as UTF-8 for IPC",
+            )
+        })?;
+        writeln!(stream, "{path}")?;
+    }
+    Ok(())
+}
+
+fn send_shutdown() -> std::io::Result<()> {
+    use std::io::Write;
+    let mut stream = TcpStream::connect(("127.0.0.1", INSTANCE_PORT))?;
+    writeln!(stream, "__RUSTNAME_SHUTDOWN__")
+}
+
+fn merge_paths(target: &mut Vec<PathBuf>, incoming: impl IntoIterator<Item = PathBuf>) {
+    for path in incoming {
+        if !target.contains(&path) {
+            target.push(path);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn install_context_menu() -> std::io::Result<()> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+    let exe = std::env::current_exe()?;
+    let exe = exe.to_str().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "executable path cannot be represented as Unicode",
+        )
+    })?;
+    let current_user = RegKey::predef(HKEY_CURRENT_USER);
+    for base in [
+        r"Software\Classes\*\shell\rustname",
+        r"Software\Classes\Directory\shell\rustname",
+    ] {
+        let (verb, _) = current_user.create_subkey(base)?;
+        verb.set_value("MUIVerb", &"Mit rustname umbenennen")?;
+        verb.set_value("Icon", &exe)?;
+        let (command, _) = verb.create_subkey("command")?;
+        command.set_value("", &format!("\"{exe}\" --rename \"%1\""))?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn uninstall_context_menu() -> std::io::Result<()> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+    let current_user = RegKey::predef(HKEY_CURRENT_USER);
+    for base in [
+        r"Software\Classes\*\shell\rustname",
+        r"Software\Classes\Directory\shell\rustname",
+    ] {
+        match current_user.delete_subkey_all(base) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn update_context_menu(enabled: bool) -> std::io::Result<()> {
+    if enabled {
+        install_context_menu()
+    } else {
+        uninstall_context_menu()
+    }
+}
+
+#[cfg(windows)]
+fn install_autostart() -> std::io::Result<()> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+    let exe = std::env::current_exe()?;
+    let exe = exe.to_str().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "executable path cannot be represented as Unicode",
+        )
+    })?;
+    let current_user = RegKey::predef(HKEY_CURRENT_USER);
+    let (run_key, _) =
+        current_user.create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")?;
+    run_key.set_value("rustname", &format!("\"{exe}\" --background"))
+}
+
+#[cfg(windows)]
+fn uninstall_autostart() -> std::io::Result<()> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+    let current_user = RegKey::predef(HKEY_CURRENT_USER);
+    let run_key = match current_user.open_subkey_with_flags(
+        r"Software\Microsoft\Windows\CurrentVersion\Run",
+        winreg::enums::KEY_SET_VALUE,
+    ) {
+        Ok(key) => key,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    match run_key.delete_value("rustname") {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(windows)]
+fn update_autostart(enabled: bool) -> std::io::Result<()> {
+    if enabled {
+        install_autostart()
+    } else {
+        uninstall_autostart()
+    }
+}
+
+fn configure_install(args: &Args) -> std::io::Result<()> {
+    let mut settings = AppSettings::load();
+    if let Some(enabled) = args.autostart {
+        settings.autostart = enabled;
+    }
+    if let Some(enabled) = args.explorer_integration {
+        settings.explorer_integration = enabled;
+    }
+    settings.save()?;
+    #[cfg(windows)]
+    {
+        update_autostart(settings.autostart)?;
+        update_context_menu(settings.explorer_integration)?;
     }
     Ok(())
 }
@@ -46,62 +193,11 @@ fn send_paths(paths: &[PathBuf]) -> std::io::Result<()> {
 fn apply_platform_settings(settings: &AppSettings) {
     #[cfg(target_os = "windows")]
     {
-        if let Ok(exe) = std::env::current_exe() {
-            let exe = exe.to_string_lossy();
-            let run_value = format!("\"{exe}\"");
-            let run = std::process::Command::new("reg")
-                .args([
-                    "add",
-                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                    "/v",
-                    "rustname",
-                    "/t",
-                    "REG_SZ",
-                    "/d",
-                    &run_value,
-                    "/f",
-                ])
-                .spawn();
-            if !settings.autostart {
-                let _ = std::process::Command::new("reg")
-                    .args([
-                        "delete",
-                        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                        "/v",
-                        "rustname",
-                        "/f",
-                    ])
-                    .status();
-            } else {
-                let _ = run;
-            }
-            if settings.explorer_integration {
-                let command = format!("\"{exe}\" --rename \"%1\"");
-                let _ = std::process::Command::new("reg")
-                    .args([
-                        "add",
-                        r"HKCU\Software\Classes\*\shell\rustname",
-                        "/ve",
-                        "/d",
-                        "Mit rustname umbenennen",
-                        "/f",
-                    ])
-                    .status();
-                let _ = std::process::Command::new("reg")
-                    .args([
-                        "add",
-                        r"HKCU\Software\Classes\*\shell\rustname\command",
-                        "/ve",
-                        "/d",
-                        &command,
-                        "/f",
-                    ])
-                    .status();
-            } else {
-                let _ = std::process::Command::new("reg")
-                    .args(["delete", r"HKCU\Software\Classes\*\shell\rustname", "/f"])
-                    .status();
-            }
+        if let Err(error) = update_autostart(settings.autostart) {
+            tracing::error!(%error, "failed to update Windows autostart");
+        }
+        if let Err(error) = update_context_menu(settings.explorer_integration) {
+            tracing::error!(%error, "failed to update Windows Explorer integration");
         }
     }
 
@@ -320,6 +416,8 @@ struct RustNameApp {
     tray_quit: MenuItem,
     settings: AppSettings,
     settings_open: bool,
+    pending_paths: Vec<PathBuf>,
+    pending_deadline: Option<Instant>,
 }
 
 impl RustNameApp {
@@ -335,6 +433,8 @@ impl RustNameApp {
         engine.rules.movie_schema = Some(loaded_settings.movie_schema.clone());
         engine.hint.clear();
         let suggestions = engine.suggest_all(&paths);
+        let pending_deadline =
+            (!paths.is_empty()).then(|| Instant::now() + Duration::from_millis(400));
         let tray = build_tray();
         apply_platform_settings(&loaded_settings);
         let (tray_icon, menu_rx, tray_select, tray_settings, tray_undo, tray_quit) = tray
@@ -371,6 +471,8 @@ impl RustNameApp {
             tray_quit,
             settings: loaded_settings,
             settings_open: false,
+            pending_paths: paths,
+            pending_deadline,
         }
     }
 
@@ -391,6 +493,17 @@ impl RustNameApp {
         if let Err(error) = self.settings.save() {
             self.status = format!("Einstellungen konnten nicht gespeichert werden: {error}");
         } else {
+            #[cfg(windows)]
+            {
+                if let Err(error) = update_autostart(self.settings.autostart) {
+                    self.status = format!("Autostart-Änderung fehlgeschlagen: {error}");
+                    return;
+                }
+                if let Err(error) = update_context_menu(self.settings.explorer_integration) {
+                    self.status = format!("Explorer-Integration fehlgeschlagen: {error}");
+                    return;
+                }
+            }
             self.engine.rules.series_schema = Some(self.settings.series_schema.clone());
             self.engine.rules.movie_schema = Some(self.settings.movie_schema.clone());
             apply_platform_settings(&self.settings);
@@ -439,14 +552,32 @@ impl RustNameApp {
 impl eframe::App for RustNameApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         while let Ok(message) = self.ipc_rx.try_recv() {
-            self.suggestions = self.engine.suggest_all(&message.paths);
-            self.status = format!("{} Datei(en) zur Pruefung.", message.paths.len());
+            if message.shutdown {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                continue;
+            }
+            merge_paths(&mut self.pending_paths, message.paths);
+            self.pending_deadline = Some(Instant::now() + Duration::from_millis(400));
             ctx.request_repaint();
+        }
+        if self
+            .pending_deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            let paths = std::mem::take(&mut self.pending_paths);
+            self.suggestions = self.engine.suggest_all(&paths);
+            self.status = format!("{} Datei(en) zur Pruefung.", paths.len());
+            self.pending_deadline = None;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        } else if let Some(deadline) = self.pending_deadline {
+            ctx.request_repaint_after(deadline.saturating_duration_since(Instant::now()));
         }
         while let Ok(event) = self.menu_rx.try_recv() {
             if event.id == self.tray_select.id() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 self.pick_files();
             } else if event.id == self.tray_settings.id() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 self.settings_open = true;
             } else if event.id == self.tray_undo.id() {
                 self.undo();
@@ -608,7 +739,7 @@ impl eframe::App for RustNameApp {
     }
 }
 
-fn main() -> eframe::Result {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -616,6 +747,14 @@ fn main() -> eframe::Result {
         )
         .try_init();
     let args = Args::parse();
+    if args.configure_install {
+        configure_install(&args)?;
+        return Ok(());
+    }
+    if args.shutdown {
+        let _ = send_shutdown();
+        return Ok(());
+    }
     let (ipc_tx, ipc_rx) = bounded(64);
 
     match TcpListener::bind(("127.0.0.1", INSTANCE_PORT)) {
@@ -624,27 +763,78 @@ fn main() -> eframe::Result {
             std::thread::spawn(move || {
                 use std::io::{BufRead, BufReader};
                 for stream in listener.incoming().flatten() {
-                    let paths = BufReader::new(stream)
+                    let lines: Vec<String> = BufReader::new(stream)
                         .lines()
                         .map_while(Result::ok)
+                        .collect();
+                    let shutdown = lines.iter().any(|line| line == "__RUSTNAME_SHUTDOWN__");
+                    let paths = lines
+                        .into_iter()
+                        .filter(|line| line != "__RUSTNAME_SHUTDOWN__")
                         .map(PathBuf::from)
                         .collect();
-                    let _ = ipc_tx_clone.send(IpcMessage { paths });
+                    let _ = ipc_tx_clone.send(IpcMessage { paths, shutdown });
                 }
             });
         }
         Err(_) => {
             if !args.rename.is_empty() {
-                let _ = send_paths(&args.rename);
+                if let Err(error) = send_paths(&args.rename) {
+                    tracing::error!(%error, "failed to forward rename request to running instance");
+                }
             }
             return Ok(());
         }
     }
 
-    let native_options = eframe::NativeOptions::default();
+    let native_options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_visible(!args.background || !args.rename.is_empty()),
+        ..Default::default()
+    };
     eframe::run_native(
         "rustname",
         native_options,
         Box::new(|cc| Ok(Box::new(RustNameApp::new(cc, ipc_rx, args.rename)))),
-    )
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batches_paths_without_duplicate_entries() {
+        let mut paths = vec![PathBuf::from(r"C:\media\one.mkv")];
+        merge_paths(
+            &mut paths,
+            [
+                PathBuf::from(r"C:\media\two.mkv"),
+                PathBuf::from(r"C:\media\one.mkv"),
+            ],
+        );
+        assert_eq!(
+            paths,
+            [
+                PathBuf::from(r"C:\media\one.mkv"),
+                PathBuf::from(r"C:\media\two.mkv")
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_multi_path_and_background_arguments() {
+        let args = Args::try_parse_from([
+            "rustname",
+            "--rename",
+            r"C:\media\one.mkv",
+            r"C:\media\two.mkv",
+            "--background",
+        ])
+        .expect("valid command-line arguments");
+        assert_eq!(args.rename.len(), 2);
+        assert!(args.background);
+        assert!(!args.shutdown);
+    }
 }
