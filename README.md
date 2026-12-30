@@ -52,6 +52,9 @@ The Windows entry runs `rustname.exe --rename "<path>"`. When Explorer starts a 
 
 The per-user registry integration adds file and folder verbs under `HKCU\Software\Classes` and can be toggled in Settings without administrator rights. On Windows 11 the classic registry verb may appear under **Show more options** (or with Shift+right-click).
 
+The optional direct Windows 11 menu integration is not yet implemented; its
+packaging and signing requirements are described in [docs/WIN11_MENU.md](docs/WIN11_MENU.md).
+
 ## Deinstallation
 
 - Windows: `scripts\uninstall-windows.ps1`
