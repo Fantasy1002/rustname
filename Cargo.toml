@@ -1,5 +1,5 @@
 [workspace]
-members = ["rustname-core"]
+members = ["rustname-core", "rustname-app"]
 resolver = "2"
 
 [workspace.package]

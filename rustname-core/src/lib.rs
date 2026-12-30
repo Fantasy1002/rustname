@@ -5,6 +5,163 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use strsim::normalized_levenshtein;
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenameAction {
+    pub from: PathBuf,
+    pub to: PathBuf,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UndoJournal {
+    pub actions: Vec<RenameAction>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CollisionPolicy {
+    Skip,
+    Number,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RenameError {
+    #[error("target already exists: {0}")]
+    Collision(PathBuf),
+    #[error("failed to rename {from}: {message}")]
+    Io { from: PathBuf, message: String },
+}
+
+impl UndoJournal {
+    pub fn path() -> Option<PathBuf> {
+        dirs::config_dir().map(|d| d.join("rustname").join("undo.json"))
+    }
+
+    pub fn load() -> Self {
+        Self::path()
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let path = Self::path().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, "config directory unavailable")
+        })?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, serde_json::to_string_pretty(self).unwrap_or_default())
+    }
+
+    pub fn append(&mut self, action: RenameAction) {
+        self.actions.push(action);
+    }
+
+    pub fn undo(&mut self) -> Vec<Result<RenameAction, RenameError>> {
+        let mut results = Vec::new();
+        while let Some(action) = self.actions.pop() {
+            if action.to.exists() {
+                match fs::rename(&action.to, &action.from) {
+                    Ok(()) => results.push(Ok(action)),
+                    Err(error) => results.push(Err(RenameError::Io {
+                        from: action.to,
+                        message: error.to_string(),
+                    })),
+                }
+            }
+        }
+        let _ = self.save();
+        results
+    }
+}
+
+pub fn numbered_target(target: &Path) -> Option<PathBuf> {
+    if !target.exists() {
+        return Some(target.to_path_buf());
+    }
+    let parent = target.parent().unwrap_or(Path::new("."));
+    let stem = target
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file");
+    let extension = target
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{e}"))
+        .unwrap_or_default();
+    for number in 2..=9999 {
+        let candidate = parent.join(format!("{stem} ({number}){extension}"));
+        if !candidate.exists() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+pub fn apply_renames(
+    suggestions: &[Suggestion],
+    policy: CollisionPolicy,
+) -> Vec<Result<RenameAction, RenameError>> {
+    let mut journal = UndoJournal::load();
+    let mut results = Vec::new();
+
+    for suggestion in suggestions.iter().filter(|s| s.selected) {
+        let parent = suggestion.source.parent().unwrap_or(Path::new("."));
+        let target = parent.join(sanitize_filename(&suggestion.suggested_name));
+        if suggestion.source == target {
+            continue;
+        }
+        let target = match policy {
+            CollisionPolicy::Skip if target.exists() => {
+                results.push(Err(RenameError::Collision(target)));
+                continue;
+            }
+            CollisionPolicy::Number => match numbered_target(&target) {
+                Some(target) => target,
+                None => {
+                    results.push(Err(RenameError::Collision(target)));
+                    continue;
+                }
+            },
+            CollisionPolicy::Skip => target,
+        };
+
+        match fs::rename(&suggestion.source, &target) {
+            Ok(()) => {
+                let action = RenameAction {
+                    from: suggestion.source.clone(),
+                    to: target,
+                };
+                journal.append(action.clone());
+                results.push(Ok(action));
+            }
+            Err(error) => results.push(Err(RenameError::Io {
+                from: suggestion.source.clone(),
+                message: error.to_string(),
+            })),
+        }
+    }
+    let _ = journal.save();
+    results
+}
+
+pub fn sanitize_filename(name: &str) -> String {
+    let sanitized = sanitize(name);
+    const RESERVED: [&str; 22] = [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    let stem = sanitized
+        .rsplit_once('.')
+        .map(|(s, _)| s)
+        .unwrap_or(&sanitized);
+    let upper = stem.to_uppercase();
+    if RESERVED.contains(&upper.as_str()) {
+        format!("_{sanitized}")
+    } else {
+        sanitized
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Rules {
     #[serde(default)]
@@ -435,6 +592,7 @@ pub fn version() -> &'static str {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn cleans_series_example() {
@@ -478,5 +636,24 @@ mod tests {
         let engine = Engine::default();
         let got = engine.suggest(&PathBuf::from("Elden Ring 2024-05-01 21-33-12.mp4"));
         assert_eq!(got.suggested_name, "Elden Ring 2024-05-01 21-33.mp4");
+    }
+
+    #[test]
+    fn reserves_windows_names() {
+        assert_eq!(sanitize_filename("CON.txt"), "_CON.txt");
+    }
+
+    #[test]
+    fn numbers_colliding_targets() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("rustname-test-{unique}"));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("After.txt");
+        fs::write(&target, b"existing").unwrap();
+        assert_eq!(numbered_target(&target), Some(dir.join("After (2).txt")));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

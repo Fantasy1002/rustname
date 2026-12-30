@@ -1,0 +1,19 @@
+[package]
+name = "rustname-app"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rustname"
+path = "src/main.rs"
+
+[dependencies]
+rustname-core = { path = "../rustname-core" }
+eframe = "0.33"
+egui = "0.33"
+rfd = "0.15"
+clap = { version = "4", features = ["derive"] }
+tray-icon = "0.21"
+crossbeam-channel = "0.5"
