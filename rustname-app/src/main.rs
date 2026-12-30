@@ -111,6 +111,86 @@ fn apply_platform_settings(settings: &AppSettings) {
             } else {
                 let _ = std::fs::remove_file(desktop);
             }
+
+            let data = dirs::data_dir().unwrap_or_else(|| config.join("share"));
+            let nemo = data.join("nemo/actions");
+            let dolphin = data.join("kio/servicemenus");
+            let nautilus = data.join("nautilus/scripts");
+            let _ = std::fs::create_dir_all(&nemo);
+            let _ = std::fs::create_dir_all(&dolphin);
+            let _ = std::fs::create_dir_all(&nautilus);
+            let nemo_file = nemo.join("rustname.nemo_action");
+            let dolphin_file = dolphin.join("rustname.desktop");
+            let nautilus_file = nautilus.join("Mit rustname umbenennen");
+
+            if settings.explorer_integration {
+                let nemo_text = format!(
+                    "[Nemo Action]\nName=Mit rustname umbenennen\nComment=Dateien intelligent umbenennen\nExec={} --rename %F\nSelection=notnone\nMimetypes=all/all;\n",
+                    exe.display()
+                );
+                let dolphin_text = format!(
+                    "[Desktop Entry]\nType=Service\nX-KDE-ServiceTypes=KonqPopupMenu/Plugin\nMimeType=all/all;\nActions=rustname;\n[Desktop Action rustname]\nName=Mit rustname umbenennen\nExec={} --rename %F\n",
+                    exe.display()
+                );
+                let nautilus_text = format!(
+                    "#!/usr/bin/env sh\n{} --rename \"$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS\"\n",
+                    exe.display()
+                );
+                let _ = std::fs::write(&nemo_file, nemo_text);
+                let _ = std::fs::write(&dolphin_file, dolphin_text);
+                let _ = std::fs::write(&nautilus_file, nautilus_text);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if let Ok(mut permissions) =
+                        std::fs::metadata(&nautilus_file).and_then(|m| Ok(m.permissions()))
+                    {
+                        permissions.set_mode(0o755);
+                        let _ = std::fs::set_permissions(&nautilus_file, permissions);
+                    }
+                }
+
+                let thunar = dirs::home_dir()
+                    .unwrap_or_default()
+                    .join(".config/Thunar/uca.xml");
+                if let Some(parent) = thunar.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let mut xml = std::fs::read_to_string(&thunar)
+                    .unwrap_or_else(|_| "<actions>\n</actions>\n".to_string());
+                xml = xml
+                    .lines()
+                    .filter(|line| !line.contains("rustname-thunar-action"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let entry = format!(
+                    "\n<!-- rustname-thunar-action:start -->\n<action>\n  <icon>edit-rename</icon>\n  <name>Mit rustname umbenennen</name>\n  <command>{} --rename %F</command>\n  <description>Ausgewählte Dateien umbenennen</description>\n  <patterns>*</patterns>\n  <startup>notify</startup>\n  <directories/> <audio-files/> <image-files/> <text-files/> <video-files/> <other-files/>\n</action>\n<!-- rustname-thunar-action:end -->\n",
+                    exe.display()
+                );
+                if let Some(close) = xml.find("</actions>") {
+                    xml.insert_str(close, &entry);
+                } else {
+                    xml.push_str(&entry);
+                }
+                let _ = std::fs::write(thunar, xml);
+            } else {
+                let _ = std::fs::remove_file(nemo_file);
+                let _ = std::fs::remove_file(dolphin_file);
+                let _ = std::fs::remove_file(nautilus_file);
+                if let Some(home) = dirs::home_dir() {
+                    let thunar = home.join(".config/Thunar/uca.xml");
+                    if let Ok(xml) = std::fs::read_to_string(&thunar) {
+                        let start = xml.find("<!-- rustname-thunar-action:start -->");
+                        let end = xml.find("<!-- rustname-thunar-action:end -->");
+                        if let (Some(start), Some(end)) = (start, end) {
+                            let end = end + "<!-- rustname-thunar-action:end -->".len();
+                            let mut cleaned = xml;
+                            cleaned.replace_range(start..end, "");
+                            let _ = std::fs::write(thunar, cleaned);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -129,6 +209,42 @@ fn apply_platform_settings(settings: &AppSettings) {
             let _ = std::process::Command::new("osascript")
                 .args(["-e", &script])
                 .status();
+        }
+        if let (Some(home), Ok(app)) = (dirs::home_dir(), std::env::current_exe()) {
+            let workflow = home.join("Library/Services/rustname.workflow");
+            if settings.explorer_integration {
+                let contents = workflow.join("Contents");
+                let _ = std::fs::create_dir_all(&contents);
+                let info = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>rustname</string>
+</dict></plist>"#;
+                let document = format!(
+                    r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>AMApplicationBuild</key><string>1</string>
+<key>AMApplicationVersion</key><string>1.0</string>
+<key>AMAcceptsInput</key><true/>
+<key>AMAcceptsOutput</key><false/>
+<key>AMRequiredResources</key><array/>
+<key>AMWorkflowItemName</key><string>Mit rustname umbenennen</string>
+<key>AMWorkflowName</key><string>rustname</string>
+<key>actions</key><array><dict>
+<key>action</key><dict><key>BundleIdentifier</key><string>com.apple.RunShellScript</string></dict>
+<key>inputPaths</key><array/>
+<key>serviceInput</key><string>files</string>
+<key>shellScript</key><string>for f in "$@"; do "{}" --rename "$f"; done</string>
+</dict></array>
+</dict></plist>"#,
+                    app.display()
+                );
+                let _ = std::fs::write(contents.join("Info.plist"), info);
+                let _ = std::fs::write(contents.join("document.wflow"), document);
+            } else {
+                let _ = std::fs::remove_dir_all(&workflow);
+            }
         }
     }
 }
@@ -208,6 +324,7 @@ impl RustNameApp {
         engine.hint.clear();
         let suggestions = engine.suggest_all(&paths);
         let tray = build_tray();
+        apply_platform_settings(&loaded_settings);
         let (tray_icon, menu_rx, tray_select, tray_settings, tray_undo, tray_quit) = tray
             .unwrap_or_else(|| {
                 let select = MenuItem::new("Dateien auswählen...", true, None);

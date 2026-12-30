@@ -40,6 +40,12 @@ The `Suggester` and `MetadataProvider` traits are available behind the `ai` feat
 - Linux: run `scripts/install-linux.sh --autostart`
 - macOS: place the app as `rustname.app` and run `scripts/install-macos.sh --autostart`
 
+## Deinstallation
+
+- Windows: `scripts\uninstall-windows.ps1`
+- Linux: `scripts/uninstall-linux.sh`
+- macOS: `scripts/uninstall-macos.sh`
+
 ## Development
 
 ```powershell
