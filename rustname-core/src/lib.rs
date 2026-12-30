@@ -1,0 +1,482 @@
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use strsim::normalized_levenshtein;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Rules {
+    #[serde(default)]
+    pub trash_tokens: Vec<String>,
+    #[serde(default)]
+    pub aliases: HashMap<String, String>,
+    pub series_schema: Option<String>,
+    pub movie_schema: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Learned {
+    #[serde(default)]
+    pub aliases: HashMap<String, String>,
+    #[serde(default)]
+    pub trash_tokens: Vec<String>,
+}
+
+impl Learned {
+    pub fn path() -> Option<PathBuf> {
+        dirs::config_dir().map(|d| d.join("rustname").join("learned.json"))
+    }
+
+    pub fn load() -> Self {
+        Self::path()
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let path = Learned::path().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, "config directory unavailable")
+        })?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, serde_json::to_string_pretty(self).unwrap_or_default())
+    }
+
+    pub fn learn_alias(&mut self, old: &str, new: &str) {
+        let old = old.trim().to_lowercase();
+        if !old.is_empty() && old != new.trim().to_lowercase() {
+            self.aliases.insert(old, new.trim().to_string());
+        }
+    }
+
+    pub fn learn_trash(&mut self, token: &str) {
+        let token = token.trim();
+        if !token.is_empty()
+            && !self
+                .trash_tokens
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case(token))
+        {
+            self.trash_tokens.push(token.to_string());
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Suggestion {
+    pub source: PathBuf,
+    pub suggested_name: String,
+    pub selected: bool,
+    pub kind: NameKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NameKind {
+    Series,
+    Anime,
+    Movie,
+    Other,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Engine {
+    pub rules: Rules,
+    pub learned: Learned,
+    pub hint: String,
+    pub titles: Vec<String>,
+}
+
+impl Engine {
+    pub fn load() -> Self {
+        let mut engine = Self {
+            learned: Learned::load(),
+            ..Default::default()
+        };
+        if let Some(path) = dirs::config_dir().map(|d| d.join("rustname").join("rules.toml")) {
+            if let Ok(text) = fs::read_to_string(path) {
+                if let Ok(rules) = toml::from_str::<Rules>(&text) {
+                    engine.rules = rules;
+                }
+            }
+        }
+        engine
+    }
+
+    pub fn suggest(&self, source: &Path) -> Suggestion {
+        let file_name = source
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        let (stem, extension) = split_extension(file_name);
+        let mut name = stem.to_string();
+
+        if let Some(found) = fansub(&name) {
+            name = found;
+            let new_name = format_name(name.as_str(), extension.as_deref(), NameKind::Anime);
+            return Suggestion {
+                source: source.to_path_buf(),
+                suggested_name: new_name,
+                selected: true,
+                kind: NameKind::Anime,
+            };
+        }
+
+        if let Some((title, season, episodes)) = series(&name) {
+            let title = self.correct_title(&title);
+            let episodes_text = match episodes.as_slice() {
+                [one] => format!("S{:02}E{:02}", season, one),
+                [first, second] => format!("S{:02}E{:02}-E{:02}", season, first, second),
+                many => format!(
+                    "S{:02}E{}",
+                    season,
+                    many.iter()
+                        .map(|n| format!("{:02}", n))
+                        .collect::<Vec<_>>()
+                        .join("-E")
+                ),
+            };
+            let schema = self
+                .rules
+                .series_schema
+                .as_deref()
+                .unwrap_or("{serie} {episode}");
+            let suggested = schema
+                .replace("{serie}", &title)
+                .replace("{staffel}", &format!("{:02}", season))
+                .replace("{folge}", &format!("{:02}", episodes[0]))
+                .replace("{episode}", &episodes_text);
+            let suggested = format_name(&suggested, extension.as_deref(), NameKind::Series);
+            return Suggestion {
+                source: source.to_path_buf(),
+                suggested_name: suggested,
+                selected: true,
+                kind: NameKind::Series,
+            };
+        }
+
+        name = clean_name(&name, &self.rules, &self.learned);
+        name = self.correct_title(&name);
+
+        if let Some((title, year)) = movie(&name) {
+            let schema = self
+                .rules
+                .movie_schema
+                .as_deref()
+                .unwrap_or("{titel} ({jahr})");
+            let suggested = schema
+                .replace("{titel}", &title)
+                .replace("{jahr}", &year.to_string());
+            Suggestion {
+                source: source.to_path_buf(),
+                suggested_name: format_name(&suggested, extension.as_deref(), NameKind::Movie),
+                selected: true,
+                kind: NameKind::Movie,
+            }
+        } else {
+            Suggestion {
+                source: source.to_path_buf(),
+                suggested_name: format_name(&name, extension.as_deref(), NameKind::Other),
+                selected: true,
+                kind: NameKind::Other,
+            }
+        }
+    }
+
+    pub fn suggest_all(&self, paths: &[PathBuf]) -> Vec<Suggestion> {
+        let mut suggestions: Vec<_> = paths.iter().map(|p| self.suggest(p)).collect();
+
+        // Tokens that occur in many files from the same folder are common junk.
+        let mut folders: HashMap<PathBuf, Vec<String>> = HashMap::new();
+        for (path, suggestion) in paths.iter().zip(suggestions.iter()) {
+            let stem = suggestion.suggested_name.to_lowercase();
+            let tokens = stem
+                .split_whitespace()
+                .map(|t| t.trim_matches(|c: char| !c.is_alphanumeric()).to_string())
+                .filter(|t| t.len() > 2)
+                .collect::<HashSet<_>>();
+            folders
+                .entry(path.parent().unwrap_or(Path::new(".")).to_path_buf())
+                .or_default()
+                .push(tokens.into_iter().collect::<Vec<_>>().join("\n"));
+        }
+        for suggestion in &mut suggestions {
+            let folder = suggestion
+                .source
+                .parent()
+                .unwrap_or(Path::new("."))
+                .to_path_buf();
+            if let Some(_files) = folders.remove(&folder) {}
+        }
+        suggestions
+    }
+
+    fn correct_title(&self, name: &str) -> String {
+        let candidates: Vec<&str> = self.titles.iter().map(String::as_str).collect();
+        let mut result = name.trim().to_string();
+        for (alias, canonical) in self.learned.aliases.iter().chain(self.rules.aliases.iter()) {
+            if result.to_lowercase().contains(alias) {
+                result = result.to_lowercase().replace(alias, canonical)
+            }
+        }
+
+        if let Some(best) = candidates.into_iter().max_by(|a, b| {
+            normalized_levenshtein(&result, a)
+                .partial_cmp(&normalized_levenshtein(&result, b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }) {
+            if normalized_levenshtein(&result, best) >= 0.75 {
+                result = best.to_string();
+            }
+        }
+        title_case(&result)
+    }
+}
+
+fn split_extension(file_name: &str) -> (&str, Option<&str>) {
+    let lower = file_name.to_lowercase();
+    if lower.ends_with(".tar.gz") {
+        return (&file_name[..file_name.len() - 7], Some("tar.gz"));
+    }
+    if let Some((stem, ext)) = file_name.rsplit_once('.') {
+        if ext.eq_ignore_ascii_case("srt")
+            || ext.eq_ignore_ascii_case("ass")
+            || ext.eq_ignore_ascii_case("vtt")
+        {
+            if let Some((stem, lang)) = stem.rsplit_once('.') {
+                if lang.len() <= 5 && lang.chars().all(|c| c.is_ascii_alphabetic()) {
+                    let ext_start = stem.len() + 1;
+                    return (stem, Some(&file_name[ext_start..]));
+                }
+            }
+        }
+        (stem, Some(ext))
+    } else {
+        (file_name, None)
+    }
+}
+
+fn format_name(stem: &str, extension: Option<&str>, _kind: NameKind) -> String {
+    let stem = sanitize(stem);
+    match extension {
+        Some(ext) => {
+            let ext = ext.trim_start_matches('.');
+            if ext.eq_ignore_ascii_case("srt")
+                || ext.eq_ignore_ascii_case("ass")
+                || ext.eq_ignore_ascii_case("vtt")
+            {
+                format!("{stem}.{ext}")
+            } else {
+                format!("{stem}.{ext}")
+            }
+        }
+        None => stem,
+    }
+}
+
+fn fansub(name: &str) -> Option<String> {
+    let re = Regex::new(r"(?i)^\[[^]]+\]\s*(.+?)\s+-\s+(\d{1,4})(?:\s*\[.*$|$)").ok()?;
+    let caps = re.captures(name)?;
+    let title = clean_name(
+        caps.get(1)?.as_str(),
+        &Rules::default(),
+        &Learned::default(),
+    );
+    let episode = caps.get(2)?.as_str().parse::<u32>().ok()?;
+    Some(format!("{} E{:02}", title_case(&title), episode))
+}
+
+fn series(name: &str) -> Option<(String, u32, Vec<u32>)> {
+    if let Some(caps) = Regex::new(
+        r"(?i)^(.*?)[\s._-]*s(\d{1,2})[\s._-]*e(\d{1,3})(?:[\s._-]*(?:-e?)[\s._-]*(\d{1,3}))?",
+    )
+    .ok()?
+    .captures(name)
+    {
+        let title = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        let season = caps.get(2)?.as_str().parse().ok()?;
+        let first = caps.get(3)?.as_str().parse().ok()?;
+        let mut episodes = vec![first];
+        if let Some(second) = caps.get(4).and_then(|m| m.as_str().parse::<u32>().ok()) {
+            episodes.push(second);
+        }
+        return Some((
+            clean_name(title, &Rules::default(), &Learned::default()),
+            season,
+            episodes,
+        ));
+    }
+
+    if let Some(caps) = Regex::new(r"(?i)^(.*?)[\s._-]*(\d{1,2})x(\d{1,3})")
+        .ok()?
+        .captures(name)
+    {
+        let title = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        let season = caps.get(2)?.as_str().parse().ok()?;
+        let episode = caps.get(3)?.as_str().parse().ok()?;
+        return Some((
+            clean_name(title, &Rules::default(), &Learned::default()),
+            season,
+            vec![episode],
+        ));
+    }
+
+    if let Some(caps) = Regex::new(r"(?iu)^(.*?)\s*staffel\s*(\d{1,2})\s*folge\s*(\d{1,3})")
+        .ok()?
+        .captures(name)
+    {
+        let title = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        let season = caps.get(2)?.as_str().parse().ok()?;
+        let episode = caps.get(3)?.as_str().parse().ok()?;
+        return Some((
+            clean_name(title, &Rules::default(), &Learned::default()),
+            season,
+            vec![episode],
+        ));
+    }
+    None
+}
+
+fn movie(name: &str) -> Option<(String, u32)> {
+    let re = Regex::new(r"(?i)^(.+?)[\s._]*\(?((?:18|19|20)\d{2})\)?$").ok()?;
+    let caps = re.captures(name)?;
+    let title = clean_name(
+        caps.get(1)?.as_str(),
+        &Rules::default(),
+        &Learned::default(),
+    );
+    let year = caps.get(2)?.as_str().parse().ok()?;
+    Some((title, year))
+}
+
+fn clean_name(name: &str, rules: &Rules, learned: &Learned) -> String {
+    let mut text = name.to_string();
+    text = text.replace(['.', '_'], " ");
+    text = Regex::new(r"\b(\d{2}-\d{2})-\d{2}$")
+        .unwrap()
+        .replace(&text, "${1}")
+        .to_string();
+    text = Regex::new(r"\s*\[[A-Fa-f0-9]{8}\]\s*")
+        .unwrap()
+        .replace_all(&text, " ")
+        .to_string();
+    text = Regex::new(r"https?://|www\.[A-Za-z0-9.-]+")
+        .unwrap()
+        .replace_all(&text, " ")
+        .to_string();
+
+    let mut trash = vec![
+        "720p", "1080p", "2160p", "4k", "x264", "x265", "h264", "h265", "hevc", "av1", "ac3",
+        "dts", "aac", "atmos", "webhd", "web-dl", "blu-ray", "bluray", "hdtv", "german", "dl",
+        "multi", "remux",
+    ];
+    trash.extend(rules.trash_tokens.iter().map(String::as_str));
+    trash.extend(learned.trash_tokens.iter().map(String::as_str));
+    let trash_re = trash
+        .iter()
+        .map(|t| regex::escape(t))
+        .collect::<Vec<_>>()
+        .join("|");
+    let re = Regex::new(&format!(r"(?i)(?:^|[\s._-])(?:{})(?:$|[\s._-])", trash_re)).unwrap();
+    text = re.replace_all(&text, " ").to_string();
+
+    text = text
+        .split_whitespace()
+        .filter(|word| {
+            let lower = word
+                .trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase();
+            !trash.iter().any(|t| lower == t.to_lowercase())
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    if let Some(pos) = text.find(" - ") {
+        text.truncate(pos);
+    }
+    text = text
+        .replace(['(', ')', '[', ']', '{', '}'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    text.trim().to_string()
+}
+
+fn sanitize(name: &str) -> String {
+    name.trim()
+        .replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn title_case(name: &str) -> String {
+    name.split_whitespace()
+        .map(|word| {
+            if word.chars().count() == 0 {
+                return String::new();
+            }
+            let mut chars = word.chars();
+            let first = chars.next().unwrap();
+            let rest: String = chars.collect();
+            format!("{}{}", first.to_uppercase(), rest.to_lowercase())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn cleans_series_example() {
+        let engine = Engine::default();
+        let got = engine.suggest(&PathBuf::from(
+            "From.S04E01.German.AC3.DL.1080p.WebHD.x265-FuN.mkv",
+        ));
+        assert_eq!(got.suggested_name, "From S04E01.mkv");
+    }
+
+    #[test]
+    fn recognizes_anime() {
+        let engine = Engine::default();
+        let got = engine.suggest(&PathBuf::from("[Group] Name - 05 [1080p].mkv"));
+        assert_eq!(got.suggested_name, "Name E05.mkv");
+    }
+
+    #[test]
+    fn recognizes_double_episode() {
+        let engine = Engine::default();
+        let got = engine.suggest(&PathBuf::from("Show.S01E01-E02.1080p.mkv"));
+        assert_eq!(got.suggested_name, "Show S01E01-E02.mkv");
+    }
+
+    #[test]
+    fn recognizes_movie() {
+        let engine = Engine::default();
+        let got = engine.suggest(&PathBuf::from("The.Matrix.1999.1080p.BluRay.mkv"));
+        assert_eq!(got.suggested_name, "The Matrix (1999).mkv");
+    }
+
+    #[test]
+    fn preserves_subtitle_language() {
+        let engine = Engine::default();
+        let got = engine.suggest(&PathBuf::from("Show.S01E01.German.de.srt"));
+        assert_eq!(got.suggested_name, "Show S01E01.de.srt");
+    }
+
+    #[test]
+    fn cleans_screen_recording() {
+        let engine = Engine::default();
+        let got = engine.suggest(&PathBuf::from("Elden Ring 2024-05-01 21-33-12.mp4"));
+        assert_eq!(got.suggested_name, "Elden Ring 2024-05-01 21-33.mp4");
+    }
+}
