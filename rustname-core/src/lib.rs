@@ -180,9 +180,64 @@ pub struct Learned {
     pub trash_tokens: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppSettings {
+    pub autostart: bool,
+    pub explorer_integration: bool,
+    pub series_schema: String,
+    pub movie_schema: String,
+    pub media_default: String,
+    pub language: String,
+    pub ai_enabled: bool,
+    pub metadata_enabled: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            autostart: false,
+            explorer_integration: false,
+            series_schema: "{serie} S{staffel:02}E{folge:02}".to_string(),
+            movie_schema: "{titel} ({jahr})".to_string(),
+            media_default: "Auto".to_string(),
+            language: "DE".to_string(),
+            ai_enabled: false,
+            metadata_enabled: false,
+        }
+    }
+}
+
+impl AppSettings {
+    pub fn path() -> Option<PathBuf> {
+        dirs::config_dir().map(|d| d.join("rustname").join("settings.json"))
+    }
+
+    pub fn load() -> Self {
+        Self::path()
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let path = Self::path().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, "config directory unavailable")
+        })?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, serde_json::to_string_pretty(self).unwrap_or_default())
+    }
+}
+
 impl Learned {
     pub fn path() -> Option<PathBuf> {
         dirs::config_dir().map(|d| d.join("rustname").join("learned.json"))
+    }
+
+    pub fn reset() -> std::io::Result<()> {
+        let learned = Self::default();
+        learned.save()
     }
 
     pub fn load() -> Self {

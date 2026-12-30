@@ -1,10 +1,15 @@
 use clap::Parser;
 use crossbeam_channel::{bounded, Receiver};
 use eframe::egui;
-use rustname_core::{apply_renames, CollisionPolicy, Engine, Suggestion, UndoJournal};
+use rustname_core::{
+    apply_renames, AppSettings, CollisionPolicy, Engine, Learned, Suggestion, UndoJournal,
+};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use tray_icon::{menu::Menu, TrayIconBuilder};
+use tray_icon::{
+    menu::{Menu, MenuEvent, MenuItem},
+    TrayIconBuilder,
+};
 
 const INSTANCE_PORT: u16 = 47631;
 
@@ -29,8 +34,122 @@ fn send_paths(paths: &[PathBuf]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn build_tray() -> Option<tray_icon::TrayIcon> {
+fn apply_platform_settings(settings: &AppSettings) {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(exe) = std::env::current_exe() {
+            let exe = exe.to_string_lossy();
+            let run_value = format!("\"{exe}\"");
+            let run = std::process::Command::new("reg")
+                .args([
+                    "add",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "rustname",
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &run_value,
+                    "/f",
+                ])
+                .spawn();
+            if !settings.autostart {
+                let _ = std::process::Command::new("reg")
+                    .args([
+                        "delete",
+                        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                        "/v",
+                        "rustname",
+                        "/f",
+                    ])
+                    .status();
+            } else {
+                let _ = run;
+            }
+            if settings.explorer_integration {
+                let command = format!("\"{exe}\" --rename \"%1\"");
+                let _ = std::process::Command::new("reg")
+                    .args([
+                        "add",
+                        r"HKCU\Software\Classes\*\shell\rustname",
+                        "/ve",
+                        "/d",
+                        "Mit rustname umbenennen",
+                        "/f",
+                    ])
+                    .status();
+                let _ = std::process::Command::new("reg")
+                    .args([
+                        "add",
+                        r"HKCU\Software\Classes\*\shell\rustname\command",
+                        "/ve",
+                        "/d",
+                        &command,
+                        "/f",
+                    ])
+                    .status();
+            } else {
+                let _ = std::process::Command::new("reg")
+                    .args(["delete", r"HKCU\Software\Classes\*\shell\rustname", "/f"])
+                    .status();
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let (Some(config), Ok(exe)) = (dirs::config_dir(), std::env::current_exe()) {
+            let autostart = config.join("autostart");
+            let _ = std::fs::create_dir_all(&autostart);
+            let desktop = autostart.join("rustname.desktop");
+            if settings.autostart {
+                let text = format!(
+                    "[Desktop Entry]\nName=rustname\nExec={}\nType=Application\nTerminal=false\n",
+                    exe.display()
+                );
+                let _ = std::fs::write(desktop, text);
+            } else {
+                let _ = std::fs::remove_file(desktop);
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(app) = std::env::current_exe() {
+            let enabled = settings.autostart;
+            let script = if enabled {
+                format!(
+                    "tell application \"System Events\" to make login item at end with properties {{path:\"{}\", hidden:true}}",
+                    app.display()
+                )
+            } else {
+                "tell application \"System Events\" to delete login item \"rustname\"".to_string()
+            };
+            let _ = std::process::Command::new("osascript")
+                .args(["-e", &script])
+                .status();
+        }
+    }
+}
+
+fn build_tray() -> Option<(
+    tray_icon::TrayIcon,
+    Receiver<MenuEvent>,
+    MenuItem,
+    MenuItem,
+    MenuItem,
+    MenuItem,
+)> {
     let menu = Menu::new();
+    let select = MenuItem::new("Dateien auswählen...", true, None);
+    let settings = MenuItem::new("Einstellungen", true, None);
+    let undo = MenuItem::new("Rückgängig", true, None);
+    let quit = MenuItem::new("Beenden", true, None);
+    let _ = menu.append(&select);
+    let _ = menu.append(&settings);
+    let _ = menu.append(&undo);
+    let _ = menu.append(&quit);
     let mut rgba = vec![0u8; 32 * 32 * 4];
     for (index, pixel) in rgba.chunks_exact_mut(4).enumerate() {
         let x = index % 32;
@@ -43,12 +162,20 @@ fn build_tray() -> Option<tray_icon::TrayIcon> {
         });
     }
     let icon = tray_icon::Icon::from_rgba(rgba, 32, 32).ok()?;
-    TrayIconBuilder::new()
+    let tray = TrayIconBuilder::new()
         .with_tooltip("rustname")
         .with_icon(icon)
         .with_menu(Box::new(menu))
         .build()
-        .ok()
+        .ok()?;
+    Some((
+        tray,
+        MenuEvent::receiver().clone(),
+        select,
+        settings,
+        undo,
+        quit,
+    ))
 }
 
 struct RustNameApp {
@@ -58,6 +185,13 @@ struct RustNameApp {
     status: String,
     ipc_rx: Receiver<IpcMessage>,
     _tray: Option<tray_icon::TrayIcon>,
+    menu_rx: Receiver<MenuEvent>,
+    tray_select: MenuItem,
+    tray_settings: MenuItem,
+    tray_undo: MenuItem,
+    tray_quit: MenuItem,
+    settings: AppSettings,
+    settings_open: bool,
 }
 
 impl RustNameApp {
@@ -68,8 +202,29 @@ impl RustNameApp {
     ) -> Self {
         cc.egui_ctx.set_theme(egui::Theme::Light);
         let mut engine = Engine::load();
+        let loaded_settings = AppSettings::load();
+        engine.rules.series_schema = Some(loaded_settings.series_schema.clone());
+        engine.rules.movie_schema = Some(loaded_settings.movie_schema.clone());
         engine.hint.clear();
         let suggestions = engine.suggest_all(&paths);
+        let tray = build_tray();
+        let (tray_icon, menu_rx, tray_select, tray_settings, tray_undo, tray_quit) = tray
+            .unwrap_or_else(|| {
+                let select = MenuItem::new("Dateien auswählen...", true, None);
+                let settings = MenuItem::new("Einstellungen", true, None);
+                let undo = MenuItem::new("Rückgängig", true, None);
+                let quit = MenuItem::new("Beenden", true, None);
+                let icon = tray_icon::Icon::from_rgba(vec![0; 32 * 32 * 4], 32, 32).unwrap();
+                let tray = TrayIconBuilder::new().with_icon(icon).build().unwrap();
+                (
+                    tray,
+                    MenuEvent::receiver().clone(),
+                    select,
+                    settings,
+                    undo,
+                    quit,
+                )
+            });
         Self {
             engine,
             suggestions,
@@ -81,7 +236,39 @@ impl RustNameApp {
                 format!("{} Datei(en) zur Pruefung.", paths.len())
             },
             ipc_rx,
-            _tray: build_tray(),
+            _tray: Some(tray_icon),
+            menu_rx,
+            tray_select,
+            tray_settings,
+            tray_undo,
+            tray_quit,
+            settings: loaded_settings,
+            settings_open: false,
+        }
+    }
+
+    fn pick_files(&mut self) {
+        if let Some(files) = rfd::FileDialog::new().pick_files() {
+            self.suggestions = self.engine.suggest_all(&files);
+            self.status = format!("{} Datei(en) zur Pruefung.", files.len());
+        }
+    }
+
+    fn undo(&mut self) {
+        let mut journal = UndoJournal::load();
+        let restored = journal.undo().len();
+        self.status = format!("{restored} Umbenennung(en) rueckgaengig gemacht.");
+    }
+
+    fn save_settings(&mut self) {
+        if let Err(error) = self.settings.save() {
+            self.status = format!("Einstellungen konnten nicht gespeichert werden: {error}");
+        } else {
+            self.engine.rules.series_schema = Some(self.settings.series_schema.clone());
+            self.engine.rules.movie_schema = Some(self.settings.movie_schema.clone());
+            apply_platform_settings(&self.settings);
+            self.status = "Einstellungen gespeichert.".to_string();
+            self.refresh();
         }
     }
 
@@ -129,6 +316,109 @@ impl eframe::App for RustNameApp {
             self.status = format!("{} Datei(en) zur Pruefung.", message.paths.len());
             ctx.request_repaint();
         }
+        while let Ok(event) = self.menu_rx.try_recv() {
+            if event.id == self.tray_select.id() {
+                self.pick_files();
+            } else if event.id == self.tray_settings.id() {
+                self.settings_open = true;
+            } else if event.id == self.tray_undo.id() {
+                self.undo();
+            } else if event.id == self.tray_quit.id() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            ctx.request_repaint();
+        }
+
+        let dropped_paths: Vec<PathBuf> = ctx.input(|input| {
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .filter_map(|file| file.path.clone())
+                .collect()
+        });
+        if !dropped_paths.is_empty() {
+            self.suggestions = self.engine.suggest_all(&dropped_paths);
+            self.status = format!("{} Datei(en) per Drag & Drop.", dropped_paths.len());
+        }
+
+        if self.settings_open {
+            egui::Window::new("Einstellungen")
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.checkbox(&mut self.settings.autostart, "Autostart");
+                    ui.checkbox(
+                        &mut self.settings.explorer_integration,
+                        "Explorer-Integration",
+                    );
+                    ui.label("Serienschema");
+                    ui.text_edit_singleline(&mut self.settings.series_schema);
+                    ui.label("Filmschema");
+                    ui.text_edit_singleline(&mut self.settings.movie_schema);
+                    ui.label("Medientyp-Standard");
+                    egui::ComboBox::from_id_salt("media-default")
+                        .selected_text(&self.settings.media_default)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.settings.media_default,
+                                "Auto".to_string(),
+                                "Automatisch",
+                            );
+                            ui.selectable_value(
+                                &mut self.settings.media_default,
+                                "Series".to_string(),
+                                "Serie",
+                            );
+                            ui.selectable_value(
+                                &mut self.settings.media_default,
+                                "Movie".to_string(),
+                                "Film",
+                            );
+                            ui.selectable_value(
+                                &mut self.settings.media_default,
+                                "Other".to_string(),
+                                "Sonstiges",
+                            );
+                        });
+                    ui.label("Sprache");
+                    egui::ComboBox::from_id_salt("language")
+                        .selected_text(self.settings.language.clone())
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.settings.language,
+                                "DE".to_string(),
+                                "Deutsch",
+                            );
+                            ui.selectable_value(
+                                &mut self.settings.language,
+                                "EN".to_string(),
+                                "English",
+                            );
+                        });
+                    ui.checkbox(&mut self.settings.ai_enabled, "KI-Vorschläge (optional)");
+                    ui.checkbox(
+                        &mut self.settings.metadata_enabled,
+                        "Metadatenabfrage (optional)",
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button("Speichern").clicked() {
+                            self.save_settings();
+                        }
+                        if ui.button("Trainingsdaten zurücksetzen").clicked() {
+                            if Learned::reset().is_ok() {
+                                self.status = "Trainingsdaten zurückgesetzt.".to_string();
+                            } else {
+                                self.status = "Trainingsdaten konnten nicht zurückgesetzt werden."
+                                    .to_string();
+                            }
+                        }
+                        if ui.button("Schließen").clicked() {
+                            self.settings_open = false;
+                        }
+                    });
+                });
+        }
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("rustname");
@@ -139,10 +429,10 @@ impl eframe::App for RustNameApp {
                     self.refresh();
                 }
                 if ui.button("Dateien waehlen").clicked() {
-                    if let Some(files) = rfd::FileDialog::new().pick_files() {
-                        self.suggestions = self.engine.suggest_all(&files);
-                        self.status = format!("{} Datei(en) zur Pruefung.", files.len());
-                    }
+                    self.pick_files();
+                }
+                if ui.button("Einstellungen").clicked() {
+                    self.settings_open = true;
                 }
             });
 
@@ -180,9 +470,7 @@ impl eframe::App for RustNameApp {
                     self.status = "Abgebrochen.".to_string();
                 }
                 if ui.button("Rueckgaengig").clicked() {
-                    let mut journal = UndoJournal::load();
-                    let restored = journal.undo().len();
-                    self.status = format!("{restored} Umbenennung(en) rueckgaengig gemacht.");
+                    self.undo();
                 }
                 if ui.button("Uebernehmen").clicked() {
                     self.apply();

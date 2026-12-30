@@ -18,6 +18,7 @@ It recognizes:
 The engine also exposes local rules, learned aliases/trash tokens, configurable series/movie schemas, fuzzy title matching, and OS-safe name cleanup.
 
 The desktop app includes a rename preview, editable names, hint refresh, apply/undo actions, and a minimal tray-capable shell.
+It also supports tray actions, drag-and-drop file import, and persistent settings for autostart, Explorer integration, naming schemas, media defaults, language, optional AI, and metadata lookup.
 
 ## Configuration
 
