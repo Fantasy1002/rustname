@@ -13,6 +13,15 @@ use tray_icon::{
 
 const INSTANCE_PORT: u16 = 47631;
 
+type TraySetup = (
+    Option<tray_icon::TrayIcon>,
+    Receiver<MenuEvent>,
+    MenuItem,
+    MenuItem,
+    MenuItem,
+    MenuItem,
+);
+
 #[derive(Debug, Parser)]
 #[command(name = "rustname", about = "Intelligent file renaming")]
 struct Args {
@@ -98,7 +107,11 @@ fn apply_platform_settings(settings: &AppSettings) {
 
     #[cfg(target_os = "linux")]
     {
-        if let (Some(config), Ok(exe)) = (dirs::config_dir(), std::env::current_exe()) {
+        if let (Some(config), Ok(exe)) = (
+            directories::ProjectDirs::from("", "", "rustname")
+                .map(|d| d.config_dir().to_path_buf()),
+            std::env::current_exe(),
+        ) {
             let autostart = config.join("autostart");
             let _ = std::fs::create_dir_all(&autostart);
             let desktop = autostart.join("rustname.desktop");
@@ -112,7 +125,9 @@ fn apply_platform_settings(settings: &AppSettings) {
                 let _ = std::fs::remove_file(desktop);
             }
 
-            let data = dirs::data_dir().unwrap_or_else(|| config.join("share"));
+            let data = directories::ProjectDirs::from("", "", "rustname")
+                .map(|d| d.data_dir().to_path_buf())
+                .unwrap_or_else(|| config.join("share"));
             let nemo = data.join("nemo/actions");
             let dolphin = data.join("kio/servicemenus");
             let nautilus = data.join("nautilus/scripts");
@@ -150,9 +165,9 @@ fn apply_platform_settings(settings: &AppSettings) {
                     }
                 }
 
-                let thunar = dirs::home_dir()
-                    .unwrap_or_default()
-                    .join(".config/Thunar/uca.xml");
+                let thunar = directories::BaseDirs::new()
+                    .map(|d| d.home_dir().join(".config/Thunar/uca.xml"))
+                    .unwrap_or_default();
                 if let Some(parent) = thunar.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
@@ -177,7 +192,8 @@ fn apply_platform_settings(settings: &AppSettings) {
                 let _ = std::fs::remove_file(nemo_file);
                 let _ = std::fs::remove_file(dolphin_file);
                 let _ = std::fs::remove_file(nautilus_file);
-                if let Some(home) = dirs::home_dir() {
+                if let Some(home) = directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf())
+                {
                     let thunar = home.join(".config/Thunar/uca.xml");
                     if let Ok(xml) = std::fs::read_to_string(&thunar) {
                         let start = xml.find("<!-- rustname-thunar-action:start -->");
@@ -210,7 +226,10 @@ fn apply_platform_settings(settings: &AppSettings) {
                 .args(["-e", &script])
                 .status();
         }
-        if let (Some(home), Ok(app)) = (dirs::home_dir(), std::env::current_exe()) {
+        if let (Some(home), Ok(app)) = (
+            directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf()),
+            std::env::current_exe(),
+        ) {
             let workflow = home.join("Library/Services/rustname.workflow");
             if settings.explorer_integration {
                 let contents = workflow.join("Contents");
@@ -249,14 +268,7 @@ fn apply_platform_settings(settings: &AppSettings) {
     }
 }
 
-fn build_tray() -> Option<(
-    tray_icon::TrayIcon,
-    Receiver<MenuEvent>,
-    MenuItem,
-    MenuItem,
-    MenuItem,
-    MenuItem,
-)> {
+fn build_tray() -> Option<TraySetup> {
     let menu = Menu::new();
     let select = MenuItem::new("Dateien auswählen...", true, None);
     let settings = MenuItem::new("Einstellungen", true, None);
@@ -285,7 +297,7 @@ fn build_tray() -> Option<(
         .build()
         .ok()?;
     Some((
-        tray,
+        Some(tray),
         MenuEvent::receiver().clone(),
         select,
         settings,
@@ -331,10 +343,8 @@ impl RustNameApp {
                 let settings = MenuItem::new("Einstellungen", true, None);
                 let undo = MenuItem::new("Rückgängig", true, None);
                 let quit = MenuItem::new("Beenden", true, None);
-                let icon = tray_icon::Icon::from_rgba(vec![0; 32 * 32 * 4], 32, 32).unwrap();
-                let tray = TrayIconBuilder::new().with_icon(icon).build().unwrap();
                 (
-                    tray,
+                    None,
                     MenuEvent::receiver().clone(),
                     select,
                     settings,
@@ -353,7 +363,7 @@ impl RustNameApp {
                 format!("{} Datei(en) zur Pruefung.", paths.len())
             },
             ipc_rx,
-            _tray: Some(tray_icon),
+            _tray: tray_icon,
             menu_rx,
             tray_select,
             tray_settings,
@@ -599,6 +609,12 @@ impl eframe::App for RustNameApp {
 }
 
 fn main() -> eframe::Result {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .try_init();
     let args = Args::parse();
     let (ipc_tx, ipc_rx) = bounded(64);
 

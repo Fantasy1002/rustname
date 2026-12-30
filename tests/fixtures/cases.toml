@@ -1,0 +1,399 @@
+[[cases]]
+input = "From.S04E01.German.AC3.DL.1080p.WebHD.x265-FuN.mkv"
+output = "From S04E01.mkv"
+
+[[cases]]
+input = "Breaking.Bad.S05E14.GERMAN.DL.720p.BluRay.x264-iNFAMOUS.mkv"
+output = "Breaking Bad S05E14.mkv"
+
+[[cases]]
+input = "Gamme.of.Thrones.S02E05.German.720p.HDTV.x264-ITG.mkv"
+output = "Game Of Thrones S02E05.mkv"
+
+[[cases]]
+input = "the_last_of_us_s01e03_1080p_web.mp4"
+output = "The Last Of Us S01E03.mp4"
+
+[[cases]]
+input = "Game.of.Thrones.1x01.Winter.is.Coming.DVDRip.XviD.avi"
+output = "Game Of Thrones S01E01.avi"
+
+[[cases]]
+input = "[SubsPlease] Frieren - 12 (1080p) [A1B2C3D4].mkv"
+output = "Frieren E12.mkv"
+
+[[cases]]
+input = "Inception.2010.German.DTS.DL.1080p.BluRay.x264-HQC.mkv"
+output = "Inception (2010).mkv"
+
+[[cases]]
+input = "www.Torrent-Site.com - Dune.Part.Two.2024.2160p.WEB-DL.DDP5.1.Atmos.mkv"
+output = "Dune Part Two (2024).mkv"
+
+[[cases]]
+input = "Screenshot_20240501-213312_Minecraft.png"
+output = "Minecraft Screenshot 2024-05-01 21-33.png"
+
+[[cases]]
+input = "mein video___neu!!!.mp4"
+output = "Mein Video Neu!!!.mp4"
+
+[[cases]]
+input = "The.Mandalorian.S03E01-E02.German.DL.1080p.WEB.h264-WvF.mkv"
+output = "The Mandalorian S03E01-E02.mkv"
+
+[[cases]]
+input = "Show.One.S01E01.1080p.WEB-DL.mkv"
+output = "Show One S01E01.mkv"
+
+[[cases]]
+input = "Show.Two.S01E02.720p.HDTV.mkv"
+output = "Show Two S01E02.mkv"
+
+[[cases]]
+input = "Show.Three.S02E03.BluRay.x264.mkv"
+output = "Show Three S02E03.mkv"
+
+[[cases]]
+input = "Show.Four.S02E04.German.DL.mkv"
+output = "Show Four S02E04.mkv"
+
+[[cases]]
+input = "Show.Five.S03E05.WEB-DL.AAC.mp4"
+output = "Show Five S03E05.mp4"
+
+[[cases]]
+input = "Show.Six.S04E06.HDTV.AC3.avi"
+output = "Show Six S04E06.avi"
+
+[[cases]]
+input = "Show.Seven.S05E07.2160p.HEVC.mkv"
+output = "Show Seven S05E07.mkv"
+
+[[cases]]
+input = "Show.Eight.S06E08.REMUX.DTS.mkv"
+output = "Show Eight S06E08.mkv"
+
+[[cases]]
+input = "Show.Nine.S07E09.WEBHD.x265.mkv"
+output = "Show Nine S07E09.mkv"
+
+[[cases]]
+input = "Show.Ten.S08E10.4K.AV1.mkv"
+output = "Show Ten S08E10.mkv"
+
+[[cases]]
+input = "Show.Eleven.S09E11-E12.German.DL.mkv"
+output = "Show Eleven S09E11-E12.mkv"
+
+[[cases]]
+input = "Show.Twelve.S10E13.German.720p.mkv"
+output = "Show Twelve S10E13.mkv"
+
+[[cases]]
+input = "Show.Thirteen.S11E14.German.HDTV.mp4"
+output = "Show Thirteen S11E14.mp4"
+
+[[cases]]
+input = "Show.Fourteen.S12E15.1080p.WEB-DL.mkv"
+output = "Show Fourteen S12E15.mkv"
+
+[[cases]]
+input = "Show.Fifteen.S13E16.BluRay.x264.mkv"
+output = "Show Fifteen S13E16.mkv"
+
+[[cases]]
+input = "Show.Sixteen.S14E17.German.DL.avi"
+output = "Show Sixteen S14E17.avi"
+
+[[cases]]
+input = "Show.Seventeen.S15E18.HDTV.DTS.mp4"
+output = "Show Seventeen S15E18.mp4"
+
+[[cases]]
+input = "Show.Eighteen.S16E19.WEBHD.x265.mkv"
+output = "Show Eighteen S16E19.mkv"
+
+[[cases]]
+input = "Show.Nineteen.S17E20.REMUX.AAC.mkv"
+output = "Show Nineteen S17E20.mkv"
+
+[[cases]]
+input = "Show.Twenty.S18E21.2160p.AV1.mkv"
+output = "Show Twenty S18E21.mkv"
+
+[[cases]]
+input = "[GroupA] Anime One - 01 [1080p].mkv"
+output = "Anime One E01.mkv"
+
+[[cases]]
+input = "[GroupB] Anime Two - 02 [720p].mkv"
+output = "Anime Two E02.mkv"
+
+[[cases]]
+input = "[GroupC] Anime Three - 03 [1080p].mkv"
+output = "Anime Three E03.mkv"
+
+[[cases]]
+input = "[GroupD] Anime Four - 04 [720p].mkv"
+output = "Anime Four E04.mkv"
+
+[[cases]]
+input = "[GroupE] Anime Five - 05 [1080p].mkv"
+output = "Anime Five E05.mkv"
+
+[[cases]]
+input = "[GroupF] Anime Six - 06 [720p].mkv"
+output = "Anime Six E06.mkv"
+
+[[cases]]
+input = "[GroupG] Anime Seven - 07 [1080p].mkv"
+output = "Anime Seven E07.mkv"
+
+[[cases]]
+input = "[GroupH] Anime Eight - 08 [720p].mkv"
+output = "Anime Eight E08.mkv"
+
+[[cases]]
+input = "[GroupI] Anime Nine - 09 [1080p].mkv"
+output = "Anime Nine E09.mkv"
+
+[[cases]]
+input = "[GroupJ] Anime Ten - 10 [720p].mkv"
+output = "Anime Ten E10.mkv"
+
+[[cases]]
+input = "Movie.One.2001.German.1080p.BluRay.mkv"
+output = "Movie One (2001).mkv"
+
+[[cases]]
+input = "Movie.Two.2002.German.720p.BluRay.mkv"
+output = "Movie Two (2002).mkv"
+
+[[cases]]
+input = "Movie.Three.2003.German.1080p.WEB-DL.mkv"
+output = "Movie Three (2003).mkv"
+
+[[cases]]
+input = "Movie.Four.2004.German.2160p.HDTV.mkv"
+output = "Movie Four (2004).mkv"
+
+[[cases]]
+input = "Movie.Five.2005.German.720p.DVDRip.mkv"
+output = "Movie Five (2005).mkv"
+
+[[cases]]
+input = "Movie.Six.2006.German.1080p.REMUX.mkv"
+output = "Movie Six (2006).mkv"
+
+[[cases]]
+input = "Movie.Seven.2007.German.720p.x264.mkv"
+output = "Movie Seven (2007).mkv"
+
+[[cases]]
+input = "Movie.Eight.2008.German.1080p.x265.mkv"
+output = "Movie Eight (2008).mkv"
+
+[[cases]]
+input = "Movie.Nine.2009.German.2160p.HDTV.mkv"
+output = "Movie Nine (2009).mkv"
+
+[[cases]]
+input = "Movie.Ten.2010.German.1080p.WEB-DL.mkv"
+output = "Movie Ten (2010).mkv"
+
+[[cases]]
+input = "Movie.Eleven.2011.German.720p.BluRay.mkv"
+output = "Movie Eleven (2011).mkv"
+
+[[cases]]
+input = "Movie.Twelve.2012.German.1080p.BluRay.mkv"
+output = "Movie Twelve (2012).mkv"
+
+[[cases]]
+input = "Movie.Thirteen.2013.German.2160p.WEB-DL.mkv"
+output = "Movie Thirteen (2013).mkv"
+
+[[cases]]
+input = "Movie.Fourteen.2014.German.720p.HDTV.mkv"
+output = "Movie Fourteen (2014).mkv"
+
+[[cases]]
+input = "Movie.Fifteen.2015.German.1080p.REMUX.mkv"
+output = "Movie Fifteen (2015).mkv"
+
+[[cases]]
+input = "Movie.Sixteen.2016.German.720p.x264.mkv"
+output = "Movie Sixteen (2016).mkv"
+
+[[cases]]
+input = "Movie.Seventeen.2017.German.1080p.x265.mkv"
+output = "Movie Seventeen (2017).mkv"
+
+[[cases]]
+input = "Movie.Eighteen.2018.German.2160p.WEB-DL.mkv"
+output = "Movie Eighteen (2018).mkv"
+
+[[cases]]
+input = "Movie.Nineteen.2019.German.1080p.BluRay.mkv"
+output = "Movie Nineteen (2019).mkv"
+
+[[cases]]
+input = "Movie.Twenty.2020.German.720p.HDTV.mkv"
+output = "Movie Twenty (2020).mkv"
+
+[[cases]]
+input = "Game_Clip_01.mp4"
+output = "Game Clip 01.mp4"
+
+[[cases]]
+input = "Game_Clip_02.mp4"
+output = "Game Clip 02.mp4"
+
+[[cases]]
+input = "Game_Clip_03.mp4"
+output = "Game Clip 03.mp4"
+
+[[cases]]
+input = "Game_Clip_04.mp4"
+output = "Game Clip 04.mp4"
+
+[[cases]]
+input = "Game_Clip_05.mp4"
+output = "Game Clip 05.mp4"
+
+[[cases]]
+input = "Game_Clip_06.mp4"
+output = "Game Clip 06.mp4"
+
+[[cases]]
+input = "Game_Clip_07.mp4"
+output = "Game Clip 07.mp4"
+
+[[cases]]
+input = "Game_Clip_08.mp4"
+output = "Game Clip 08.mp4"
+
+[[cases]]
+input = "Game_Clip_09.mp4"
+output = "Game Clip 09.mp4"
+
+[[cases]]
+input = "Game_Clip_10.mp4"
+output = "Game Clip 10.mp4"
+
+[[cases]]
+input = "Screenshot_20240501-213312_Arena.png"
+output = "Arena Screenshot 2024-05-01 21-33.png"
+
+[[cases]]
+input = "Screenshot_20240502-213312_Arena.png"
+output = "Arena Screenshot 2024-05-02 21-33.png"
+
+[[cases]]
+input = "Photo_2024_01_01_120000.jpg"
+output = "Photo 2024 01 01 120000.jpg"
+
+[[cases]]
+input = "Photo_2024_01_02_120000.jpg"
+output = "Photo 2024 01 02 120000.jpg"
+
+[[cases]]
+input = "Photo_2024_01_03_120000.jpg"
+output = "Photo 2024 01 03 120000.jpg"
+
+[[cases]]
+input = "Screen recording 01.mp4"
+output = "Screen Recording 01.mp4"
+
+[[cases]]
+input = "Screen recording 02.mp4"
+output = "Screen Recording 02.mp4"
+
+[[cases]]
+input = "Screen recording 03.mp4"
+output = "Screen Recording 03.mp4"
+
+[[cases]]
+input = "Screen recording 04.mp4"
+output = "Screen Recording 04.mp4"
+
+[[cases]]
+input = "Screen recording 05.mp4"
+output = "Screen Recording 05.mp4"
+
+[[cases]]
+input = "Screen recording 06.mp4"
+output = "Screen Recording 06.mp4"
+
+[[cases]]
+input = "Screen recording 07.mp4"
+output = "Screen Recording 07.mp4"
+
+[[cases]]
+input = "Screen recording 08.mp4"
+output = "Screen Recording 08.mp4"
+
+[[cases]]
+input = "Screen recording 09.mp4"
+output = "Screen Recording 09.mp4"
+
+[[cases]]
+input = "Screen recording 10.mp4"
+output = "Screen Recording 10.mp4"
+
+[[cases]]
+input = "mein video 01.mp4"
+output = "Mein Video 01.mp4"
+
+[[cases]]
+input = "mein video 02.mp4"
+output = "Mein Video 02.mp4"
+
+[[cases]]
+input = "mein video 03.mp4"
+output = "Mein Video 03.mp4"
+
+[[cases]]
+input = "mein video 04.mp4"
+output = "Mein Video 04.mp4"
+
+[[cases]]
+input = "mein video 05.mp4"
+output = "Mein Video 05.mp4"
+
+[[cases]]
+input = "mein video 06.mp4"
+output = "Mein Video 06.mp4"
+
+[[cases]]
+input = "mein video 07.mp4"
+output = "Mein Video 07.mp4"
+
+[[cases]]
+input = "mein video 08.mp4"
+output = "Mein Video 08.mp4"
+
+[[cases]]
+input = "mein video 09.mp4"
+output = "Mein Video 09.mp4"
+
+[[cases]]
+input = "mein video 10.mp4"
+output = "Mein Video 10.mp4"
+
+[[cases]]
+input = "Vacation_20240501.jpg"
+output = "Vacation 20240501.jpg"
+
+[[cases]]
+input = "Vacation_20240502.jpg"
+output = "Vacation 20240502.jpg"
+
+[[cases]]
+input = "Vacation_20240503.jpg"
+output = "Vacation 20240503.jpg"
+
+[[cases]]
+input = "Vacation_20240504.jpg"
+output = "Vacation 20240504.jpg"

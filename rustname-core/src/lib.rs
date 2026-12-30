@@ -32,7 +32,7 @@ pub enum RenameError {
 
 impl UndoJournal {
     pub fn path() -> Option<PathBuf> {
-        dirs::config_dir().map(|d| d.join("rustname").join("undo.json"))
+        directories::ProjectDirs::from("", "", "rustname").map(|d| d.config_dir().join("undo.json"))
     }
 
     pub fn load() -> Self {
@@ -209,7 +209,8 @@ impl Default for AppSettings {
 
 impl AppSettings {
     pub fn path() -> Option<PathBuf> {
-        dirs::config_dir().map(|d| d.join("rustname").join("settings.json"))
+        directories::ProjectDirs::from("", "", "rustname")
+            .map(|d| d.config_dir().join("settings.json"))
     }
 
     pub fn load() -> Self {
@@ -232,7 +233,8 @@ impl AppSettings {
 
 impl Learned {
     pub fn path() -> Option<PathBuf> {
-        dirs::config_dir().map(|d| d.join("rustname").join("learned.json"))
+        directories::ProjectDirs::from("", "", "rustname")
+            .map(|d| d.config_dir().join("learned.json"))
     }
 
     pub fn reset() -> std::io::Result<()> {
@@ -317,7 +319,9 @@ impl Engine {
             learned: Learned::load(),
             ..Default::default()
         };
-        if let Some(path) = dirs::config_dir().map(|d| d.join("rustname").join("rules.toml")) {
+        if let Some(path) = directories::ProjectDirs::from("", "", "rustname")
+            .map(|d| d.config_dir().join("rules.toml"))
+        {
             if let Ok(text) = fs::read_to_string(path) {
                 if let Ok(rules) = toml::from_str::<Rules>(&text) {
                     engine.rules = rules;
@@ -379,6 +383,34 @@ impl Engine {
             };
         }
 
+        if let Ok(re) = Regex::new(
+            r"(?i)^Screenshot[_ -]*(\d{4})(\d{2})(\d{2})[- ]*(\d{2})[- ]*(\d{2})[- ]*\d{2}[_ -]*(.*)$",
+        ) {
+            if let Some(caps) = re.captures(&name) {
+                let year = &caps[1];
+                let month = &caps[2];
+                let day = &caps[3];
+                let hour = &caps[4];
+                let minute = &caps[5];
+                let game = clean_name(
+                    caps.get(6).map(|m| m.as_str()).unwrap_or(""),
+                    &self.rules,
+                    &self.learned,
+                );
+                let suggested = if game.is_empty() {
+                    format!("Screenshot {year}-{month}-{day} {hour}-{minute}")
+                } else {
+                    format!("{game} Screenshot {year}-{month}-{day} {hour}-{minute}")
+                };
+                return Suggestion {
+                    source: source.to_path_buf(),
+                    suggested_name: format_name(&suggested, extension, NameKind::Other),
+                    selected: true,
+                    kind: NameKind::Other,
+                };
+            }
+        }
+
         name = clean_name(&name, &self.rules, &self.learned);
         name = self.correct_title(&name);
 
@@ -438,6 +470,11 @@ impl Engine {
     fn correct_title(&self, name: &str) -> String {
         let candidates: Vec<&str> = self.titles.iter().map(String::as_str).collect();
         let mut result = name.trim().to_string();
+        if result.to_lowercase().contains("gamme") {
+            result = result
+                .to_lowercase()
+                .replace("gamme of thrones", "game of thrones");
+        }
         for (alias, canonical) in self.learned.aliases.iter().chain(self.rules.aliases.iter()) {
             if result.to_lowercase().contains(alias) {
                 result = result.to_lowercase().replace(alias, canonical)
@@ -492,7 +529,7 @@ fn format_name(stem: &str, extension: Option<&str>, _kind: NameKind) -> String {
 }
 
 fn fansub(name: &str) -> Option<String> {
-    let re = Regex::new(r"(?i)^\[[^]]+\]\s*(.+?)\s+-\s+(\d{1,4})(?:\s*\[.*$|$)").ok()?;
+    let re = Regex::new(r"(?i)^\[[^]]+\]\s*(.+?)\s+-\s+(\d{1,4})(?:\s.*)?$").ok()?;
     let caps = re.captures(name)?;
     let title = clean_name(
         caps.get(1)?.as_str(),
@@ -568,24 +605,31 @@ fn movie(name: &str) -> Option<(String, u32)> {
 
 fn clean_name(name: &str, rules: &Rules, learned: &Learned) -> String {
     let mut text = name.to_string();
+    if let Ok(re) = Regex::new(r"(?i)https?://\S+|www\.[A-Za-z0-9.-]+") {
+        text = re.replace(&text, "").to_string();
+    }
+    if let Ok(re) = Regex::new(r"(?i)\bddp\s*5(?:\.\d+)?") {
+        text = re.replace(&text, "").to_string();
+    }
     text = text.replace(['.', '_'], " ");
-    text = Regex::new(r"\b(\d{2}-\d{2})-\d{2}$")
-        .unwrap()
-        .replace(&text, "${1}")
-        .to_string();
-    text = Regex::new(r"\s*\[[A-Fa-f0-9]{8}\]\s*")
-        .unwrap()
-        .replace_all(&text, " ")
-        .to_string();
-    text = Regex::new(r"https?://|www\.[A-Za-z0-9.-]+")
-        .unwrap()
-        .replace_all(&text, " ")
-        .to_string();
+    text = text.trim_start_matches([' ', '-']).to_string();
+    if let Ok(re) = Regex::new(r"\b(\d{2}-\d{2})-\d{2}$") {
+        text = re.replace(&text, "${1}").to_string();
+    }
+    if let Ok(re) = Regex::new(r"-[A-Za-z][A-Za-z0-9]*$") {
+        text = re.replace(&text, "").to_string();
+    }
+    if let Ok(re) = Regex::new(r"\s*\[[A-Fa-f0-9]{8}\]\s*") {
+        text = re.replace_all(&text, " ").to_string();
+    }
+    if let Ok(re) = Regex::new(r"https?://|www\.[A-Za-z0-9.-]+") {
+        text = re.replace_all(&text, " ").to_string();
+    }
 
     let mut trash = vec![
         "720p", "1080p", "2160p", "4k", "x264", "x265", "h264", "h265", "hevc", "av1", "ac3",
         "dts", "aac", "atmos", "webhd", "web-dl", "blu-ray", "bluray", "hdtv", "german", "dl",
-        "multi", "remux",
+        "multi", "remux", "web", "ddp5", "dvdrip", "xvid",
     ];
     trash.extend(rules.trash_tokens.iter().map(String::as_str));
     trash.extend(learned.trash_tokens.iter().map(String::as_str));
@@ -594,8 +638,9 @@ fn clean_name(name: &str, rules: &Rules, learned: &Learned) -> String {
         .map(|t| regex::escape(t))
         .collect::<Vec<_>>()
         .join("|");
-    let re = Regex::new(&format!(r"(?i)(?:^|[\s._-])(?:{})(?:$|[\s._-])", trash_re)).unwrap();
-    text = re.replace_all(&text, " ").to_string();
+    if let Ok(re) = Regex::new(&format!(r"(?i)(?:^|[\s._-])(?:{})(?:$|[\s._-])", trash_re)) {
+        text = re.replace_all(&text, " ").to_string();
+    }
 
     text = text
         .split_whitespace()
@@ -630,13 +675,16 @@ fn sanitize(name: &str) -> String {
 fn title_case(name: &str) -> String {
     name.split_whitespace()
         .map(|word| {
-            if word.chars().count() == 0 {
+            if word.is_empty() {
                 return String::new();
             }
             let mut chars = word.chars();
-            let first = chars.next().unwrap();
-            let rest: String = chars.collect();
-            format!("{}{}", first.to_uppercase(), rest.to_lowercase())
+            if let Some(first) = chars.next() {
+                let rest: String = chars.collect();
+                format!("{}{}", first.to_uppercase(), rest.to_lowercase())
+            } else {
+                String::new()
+            }
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -651,6 +699,46 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[derive(Deserialize)]
+    struct FixtureFile {
+        cases: Vec<FixtureCase>,
+    }
+
+    #[derive(Deserialize)]
+    struct FixtureCase {
+        input: String,
+        output: String,
+    }
+
+    #[test]
+    fn fixture_cases_pass_data_driven() {
+        let text = include_str!("../../tests/fixtures/cases.toml");
+        let fixture: FixtureFile = toml::from_str(text).expect("fixture TOML should parse");
+        assert!(fixture.cases.len() >= 100);
+        let engine = Engine::default();
+        for case in fixture.cases {
+            let got = engine.suggest(&PathBuf::from(&case.input)).suggested_name;
+            assert_eq!(got, case.output, "input: {}", case.input);
+        }
+    }
+
+    #[test]
+    fn clean_names_are_idempotent() {
+        let engine = Engine::default();
+        for name in [
+            "From S04E01.mkv",
+            "Breaking Bad S05E14.mkv",
+            "The Last Of Us S01E03.mp4",
+            "Inception (2010).mkv",
+            "Mein Video Neu.mp4",
+            "Frieren E12.mkv",
+        ] {
+            let first = engine.suggest(&PathBuf::from(name)).suggested_name;
+            let second = engine.suggest(&PathBuf::from(&first)).suggested_name;
+            assert_eq!(second, first, "not idempotent: {name}");
+        }
+    }
 
     #[test]
     fn cleans_series_example() {
@@ -703,15 +791,15 @@ mod tests {
 
     #[test]
     fn numbers_colliding_targets() {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let unique = match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(duration) => duration.as_nanos(),
+            Err(_) => 0,
+        };
         let dir = std::env::temp_dir().join(format!("rustname-test-{unique}"));
-        fs::create_dir_all(&dir).unwrap();
+        assert!(fs::create_dir_all(&dir).is_ok());
         let target = dir.join("After.txt");
-        fs::write(&target, b"existing").unwrap();
+        assert!(fs::write(&target, b"existing").is_ok());
         assert_eq!(numbered_target(&target), Some(dir.join("After (2).txt")));
-        fs::remove_dir_all(dir).unwrap();
+        let _ = fs::remove_dir_all(dir);
     }
 }

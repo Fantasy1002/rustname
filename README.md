@@ -53,3 +53,16 @@ cargo test --workspace
 cargo fmt --all
 cargo clippy --workspace --all-targets --all-features
 ```
+
+## Project structure
+
+- `rustname-core`: parsing, naming rules, learning data, collision handling, and undo
+- `rustname-app`: egui GUI, tray menu, drag-and-drop, IPC, and OS integration
+- `tests/fixtures/cases.toml`: 100 data-driven rename cases
+
+The core test suite includes idempotency and safe-name checks. Run the complete validation with:
+
+```powershell
+cargo test --workspace --all-features
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+```
