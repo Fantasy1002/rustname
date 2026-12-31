@@ -5,6 +5,7 @@ All notable changes to rustname are documented in this file.
 ## Unreleased
 
 - Windows Explorer integration, single-instance selection batching, autostart, and Inno Setup installer.
+- Fix installer startup by requesting an existing app shutdown only after Inno Setup initializes `{app}`.
 
 ## 0.1.0
 

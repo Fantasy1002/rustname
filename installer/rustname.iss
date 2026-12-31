@@ -74,10 +74,10 @@ begin
   end;
 end;
 
-function InitializeSetup(): Boolean;
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopRustname;
-  Result := True;
+  Result := '';
 end;
 
 function InitializeUninstall(): Boolean;
