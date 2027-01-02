@@ -59,7 +59,7 @@ Build the Windows installer with Inno Setup 6 after building the release binary:
 
 ```powershell
 cargo build --release -p rustname-app
-iscc /DMyAppVersion=0.1.2 installer\rustname.iss
+iscc /DMyAppVersion=0.1.3 installer\rustname.iss
 ```
 
 The installer targets `%LOCALAPPDATA%\Programs\rustname`, needs no elevation,
