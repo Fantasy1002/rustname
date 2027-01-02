@@ -1,3 +1,5 @@
+#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
+
 use clap::Parser;
 use crossbeam_channel::{bounded, Receiver};
 use eframe::egui;
@@ -789,7 +791,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_visible(!args.background || !args.rename.is_empty()),
+            .with_visible(!args.background && args.rename.is_empty()),
         ..Default::default()
     };
     eframe::run_native(

@@ -3302,7 +3302,7 @@ dependencies = [
 
 [[package]]
 name = "rustname-app"
-version = "0.1.1"
+version = "0.1.4"
 dependencies = [
  "clap",
  "crossbeam-channel",
@@ -3319,7 +3319,7 @@ dependencies = [
 
 [[package]]
 name = "rustname-core"
-version = "0.1.1"
+version = "0.1.4"
 dependencies = [
  "directories",
  "regex",
