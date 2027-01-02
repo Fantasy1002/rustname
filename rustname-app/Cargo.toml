@@ -15,7 +15,7 @@ eframe = "0.38"
 egui = "0.33"
 rfd = "0.15"
 clap = { version = "4", features = ["derive"] }
-tray-icon = "0.21"
+tray-icon = "0.29"
 crossbeam-channel = "0.5"
 directories = "5"
 tracing = "0.1"
