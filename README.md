@@ -52,6 +52,8 @@ The Windows entry runs `rustname.exe --rename "<path>"`. When Explorer starts a 
 The Windows app is linked as a GUI-subsystem executable, so launching it from Explorer or Autostart does not open a console window. Rename-triggered windows stay hidden during the 400 ms collection interval and appear once with the complete selection.
 
 The per-user registry integration adds file and folder verbs under `HKCU\Software\Classes` and can be toggled in Settings without administrator rights. On Windows 11 the classic registry verb may appear under **Show more options** (or with Shift+right-click).
+Folder names are parsed without treating their last dotted segment as a file
+extension; for example, `From S04E10.x265-FuN` becomes `From S04E10`.
 Windows autostart uses the current user's `Run` key and starts rustname with
 `--background`, which creates the tray process without showing the main window.
 
@@ -59,7 +61,7 @@ Build the Windows installer with Inno Setup 6 after building the release binary:
 
 ```powershell
 cargo build --release -p rustname-app
-iscc /DMyAppVersion=0.1.3 installer\rustname.iss
+iscc /DMyAppVersion=0.1.4 installer\rustname.iss
 ```
 
 The installer targets `%LOCALAPPDATA%\Programs\rustname`, needs no elevation,

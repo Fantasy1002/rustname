@@ -336,7 +336,11 @@ impl Engine {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default();
-        let (stem, extension) = split_extension(file_name);
+        let (stem, extension) = if source.is_dir() {
+            (file_name, None)
+        } else {
+            split_extension(file_name)
+        };
         let mut name = stem.to_string();
 
         if let Some(found) = fansub(&name) {
@@ -782,6 +786,22 @@ mod tests {
         let engine = Engine::default();
         let got = engine.suggest(&PathBuf::from("Elden Ring 2024-05-01 21-33-12.mp4"));
         assert_eq!(got.suggested_name, "Elden Ring 2024-05-01 21-33.mp4");
+    }
+
+    #[test]
+    fn cleans_release_tokens_from_directory_names_without_fake_extension() {
+        let unique = match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(duration) => duration.as_nanos(),
+            Err(_) => 0,
+        };
+        let parent = std::env::temp_dir().join(format!("rustname-dir-test-{unique}"));
+        let dir = parent.join("From S04E10.x265-FuN");
+        assert!(fs::create_dir_all(&dir).is_ok());
+
+        let got = Engine::default().suggest(&dir);
+        assert_eq!(got.suggested_name, "From S04E10");
+
+        let _ = fs::remove_dir_all(parent);
     }
 
     #[test]
