@@ -17,7 +17,7 @@ rfd = "0.15"
 clap = { version = "4", features = ["derive"] }
 tray-icon = "0.21"
 crossbeam-channel = "0.5"
-directories = "5"
+directories = "6"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
